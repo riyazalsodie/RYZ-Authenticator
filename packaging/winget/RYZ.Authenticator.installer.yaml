@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
 
 PackageIdentifier: RYZ.Authenticator
-PackageVersion: 1.1.0
+PackageVersion: 1.2.0
 InstallerLocale: en-US
 MinimumOSVersion: 10.0.17763.0
 InstallModes:
@@ -13,11 +13,11 @@ Installers:
   - Architecture: x64
     InstallerType: nullsoft
     Scope: user
-    InstallerUrl: https://github.com/riyazalsodie/RYZ-Authenticator/releases/download/v1.1.0/RYZ.Auth_1.1.0_x64-setup.exe
-    InstallerSha256: 283687EA16C67D489A90BBB526E3CCB4216CC068CB3453EDBE83C62F4D273639
+    InstallerUrl: https://github.com/riyazalsodie/RYZ-Authenticator/releases/download/v1.2.0/RYZ.Auth_1.2.0_x64-setup.exe
+    InstallerSha256: FB42BDCCDF2CBD7893232B6D36D13517C431D2825E9348ED82FCD4A6DA9F31E4
   - Architecture: x64
     InstallerType: wix
-    InstallerUrl: https://github.com/riyazalsodie/RYZ-Authenticator/releases/download/v1.1.0/RYZ.Auth_1.1.0_x64_en-US.msi
-    InstallerSha256: 3D81E23F203227EEA224F3FBF4BD8CC925AA60A64131F002C3F706F313F265C7
+    InstallerUrl: https://github.com/riyazalsodie/RYZ-Authenticator/releases/download/v1.2.0/RYZ.Auth_1.2.0_x64_en-US.msi
+    InstallerSha256: 60AC6F7F21303A5A8707A6BEE3A56BB5DC2D0C401E37C3F224B33677D80A0916
 ManifestType: installer
 ManifestVersion: 1.6.0

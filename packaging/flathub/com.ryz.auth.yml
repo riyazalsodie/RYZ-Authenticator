@@ -15,14 +15,14 @@ modules:
   - name: ryz-authenticator
     buildsystem: simple
     build-commands:
-      - ar x RYZ.Auth_1.1.0_amd64.deb
+      - ar x RYZ.Auth_1.2.0_amd64.deb
       - tar -xf data.tar.*
       - cp -r usr/* /app/
       - install -Dm644 com.ryz.auth.metainfo.xml /app/share/metainfo/com.ryz.auth.metainfo.xml
     sources:
       - type: file
-        url: https://github.com/riyazalsodie/RYZ-Authenticator/releases/download/v1.1.0/RYZ.Auth_1.1.0_amd64.deb
-        sha256: fa63bc1f0760c0e04b994956a0d09b1f345a69b6501dfd952417b5c733ba78e9
+        url: https://github.com/riyazalsodie/RYZ-Authenticator/releases/download/v1.2.0/RYZ.Auth_1.2.0_amd64.deb
+        sha256: b37d139fe6d673492911883d87c86ac33b53eb922344f5d5674c9d1f69b51ab6
         only-arches:
           - x86_64
       - type: file

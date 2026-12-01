@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
 
 PackageIdentifier: RYZ.Authenticator
-PackageVersion: 1.1.0
+PackageVersion: 1.2.0
 PackageLocale: en-US
 Publisher: R ! Y 4 Z
 PublisherUrl: https://github.com/riyazalsodie
@@ -28,6 +28,6 @@ Tags:
   - security
   - rust
   - tauri
-ReleaseNotesUrl: https://github.com/riyazalsodie/RYZ-Authenticator/releases/tag/v1.1.0
+ReleaseNotesUrl: https://github.com/riyazalsodie/RYZ-Authenticator/releases/tag/v1.2.0
 ManifestType: defaultLocale
 ManifestVersion: 1.6.0

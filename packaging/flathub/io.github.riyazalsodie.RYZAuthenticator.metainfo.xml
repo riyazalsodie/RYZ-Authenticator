@@ -14,8 +14,8 @@
   <description>
     <p>
       RYZ Authenticator is a native, ultra-lightweight (~30 MB RAM), zero-knowledge Two-Factor Authentication (2FA)
-      application built in Rust and Tauri 2.0. It encrypts all TOTP and HOTP secrets locally using AES-256-GCM and PBKDF2-HMAC-SHA256,
-      supports live webcam/phone QR scanning, 1-step Google Authenticator migration import, and encrypted offline backups.
+      application built in Rust and Tauri 2.0. It encrypts all TOTP and HOTP secrets locally using XChaCha20-Poly1305 and Argon2id,
+      supports live webcam/phone QR scanning, 1-step Google Authenticator migration import, encrypted offline backups, and encrypted account sync.
     </p>
   </description>
   <launchable type="desktop-id">ryz-authenticator.desktop</launchable>
@@ -24,9 +24,9 @@
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
-    <release version="1.1.0" date="2026-11-04">
+    <release version="1.2.0" date="2026-12-01">
       <description>
-        <p>Multi-platform live camera QR scanner, 6s hold-to-delete safety guard, Base32 secret validator, and E2EE cloud sync.</p>
+        <p>Encrypted account sync with Supabase Auth and Row Level Security, client-side key derivation, deletion tombstones, and conflict-safe encrypted vault blobs.</p>
       </description>
     </release>
   </releases>

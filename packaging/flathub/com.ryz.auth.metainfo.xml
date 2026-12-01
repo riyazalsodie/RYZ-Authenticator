@@ -24,9 +24,9 @@
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
-    <release version="1.1.0" date="2026-11-04">
+    <release version="1.2.0" date="2026-12-01">
       <description>
-        <p>Multi-platform live camera QR scanner, Base32 secret validator, brute-force protection, and E2EE cloud sync.</p>
+        <p>Encrypted account sync with Supabase Auth and Row Level Security, client-side key derivation, deletion tombstones, and conflict-safe encrypted vault blobs.</p>
       </description>
     </release>
   </releases>
