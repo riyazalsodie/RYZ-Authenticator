@@ -342,7 +342,7 @@ pub fn clear_remembered_session() {
     }
 }
 
-/// Securely persists arbitrary configuration (e.g. user cloud database URL)
+/// Securely persists arbitrary configuration (for example a sync session refresh token)
 /// using OS-level hardware-bound DPAPI/envelope encryption.
 pub fn save_encrypted_config(name: &str, data: &[u8]) -> Result<(), String> {
     let base_path = get_session_file_path()?;

@@ -16,12 +16,10 @@ import {
   faLock,
   faRightFromBracket,
   faCloud,
-  faDatabase,
   faArrowsRotate,
-  faPlug,
 } from '@fortawesome/free-solid-svg-icons';
 import { CustomDropdown } from './CustomDropdown';
-import { UserProfile, CloudConfig } from '../types';
+import { UserProfile, SyncStatus } from '../types';
 import {
   getAutostartInfo,
   getProtectionStatus,
@@ -41,13 +39,17 @@ interface SettingsScreenProps {
   onSync?: () => Promise<void>;
   onLock?: () => void;
   onLogout?: () => void;
+  onOpenSync?: () => void;
   isSyncing?: boolean;
 }
 
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   currentUser,
+  onSync,
   onLock,
   onLogout,
+  onOpenSync,
+  isSyncing = false,
 }) => {
   const [settings, setSettings] = useState<VaultSettings>({
     autostart: false,
@@ -59,68 +61,30 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-
-  // Cloud Database state
-  const [cloudConfig, setCloudConfig] = useState<CloudConfig | null>(null);
-  const [editingDbUrl, setEditingDbUrl] = useState(false);
-  const [dbUrlInput, setDbUrlInput] = useState('');
-  const [isTestingDb, setIsTestingDb] = useState(false);
-  const [dbTestMessage, setDbTestMessage] = useState<{ success: boolean; text: string } | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
 
   useEffect(() => {
     loadSettings();
-    loadCloudConfig();
+    loadSyncStatus();
   }, []);
 
-  const loadCloudConfig = async () => {
+  const loadSyncStatus = async () => {
     try {
-      const cfg = await invoke<CloudConfig>('get_cloud_config');
-      setCloudConfig(cfg);
-      if (cfg.raw_url) {
-        setDbUrlInput(cfg.raw_url);
-      }
+      const status = await invoke<SyncStatus>('get_sync_status');
+      setSyncStatus(status);
     } catch (err) {
-      console.error('Failed to query cloud config:', err);
+      console.error('Failed to query sync status:', err);
     }
   };
 
-  const handleTestDb = async () => {
-    if (!dbUrlInput.trim()) return;
-    setIsTestingDb(true);
-    setDbTestMessage(null);
+  const handleSyncNow = async () => {
+    if (!onSync) return;
     try {
-      const msg = await invoke<string>('test_cloud_connection', { dbUrl: dbUrlInput.trim() });
-      setDbTestMessage({ success: true, text: msg || 'Connection verified!' });
+      await onSync();
+      await loadSyncStatus();
+      showNotification('Encrypted vault synced');
     } catch (e: any) {
-      setDbTestMessage({ success: false, text: e?.toString() || 'Connection failed' });
-    } finally {
-      setIsTestingDb(false);
-    }
-  };
-
-  const handleSaveDb = async () => {
-    if (!dbUrlInput.trim()) return;
-    try {
-      await invoke('save_cloud_config', { dbUrl: dbUrlInput.trim() });
-      await loadCloudConfig();
-      setEditingDbUrl(false);
-      setDbTestMessage(null);
-      showNotification('Cloud database configuration saved');
-    } catch (e: any) {
-      setDbTestMessage({ success: false, text: e?.toString() || 'Failed to save configuration' });
-    }
-  };
-
-  const handleDisconnectDb = async () => {
-    try {
-      await invoke('disconnect_cloud_db');
-      await loadCloudConfig();
-      setDbUrlInput('');
-      setEditingDbUrl(false);
-      setDbTestMessage(null);
-      showNotification('Cloud database disconnected (Offline mode)');
-    } catch (e: any) {
-      setErrorMessage(e?.toString() || 'Failed to disconnect');
+      setErrorMessage(e?.toString() || 'Sync failed');
     }
   };
 
@@ -170,6 +134,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       const importedCount = await invoke<number | null>('import_vault_dialog');
       if (importedCount !== null && importedCount !== undefined) {
         showNotification(`Successfully restored ${importedCount} accounts from backup`);
+        if (onSync) {
+          await onSync();
+          await loadSyncStatus();
+        }
       }
     } catch (err: any) {
       setErrorMessage('Import failed: ' + err?.toString());
@@ -179,6 +147,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   };
 
   const mobileMode = isMobile();
+  const syncSignedIn = !!syncStatus?.signed_in;
 
   return (
     <div
@@ -191,7 +160,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           <span>APPLICATION & SECURITY SETTINGS</span>
         </h2>
         <p className="text-xs text-neutral-500 mt-1">
-          Configure cloud synchronization, system behavior, and encrypted backup parameters.
+          Configure encrypted sync, system behavior, and encrypted backup parameters.
         </p>
       </div>
 
@@ -213,7 +182,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       <section className="space-y-4 rounded-2xl bg-[#030504] p-4 sm:p-5 border border-[#00FF88]/15 shadow-[0_0_30px_rgba(0,255,136,0.05)]">
         <h3 className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center space-x-2">
           <FontAwesomeIcon icon={faCloud} className="w-3.5 h-3.5 text-[#00FF88]" />
-          <span>Account & Cloud Synchronization</span>
+          <span>Account & Encrypted Sync</span>
         </h3>
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-2 border-b border-white/5">
@@ -226,7 +195,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 {currentUser ? currentUser.username : 'Local Vault Session'}
               </p>
               <p className="text-xs text-neutral-400 truncate">
-                {currentUser ? currentUser.email : 'Local offline mode (Cloud sync optional)'}
+                {currentUser ? currentUser.email : 'Local offline mode (Encrypted sync optional)'}
               </p>
             </div>
           </div>
@@ -255,97 +224,57 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           </div>
         </div>
 
-        {/* Cloud Database Connection Settings */}
+        {/* Encrypted Sync Status */}
         <div className="pt-2 space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <div className="text-xs font-semibold text-white flex items-center space-x-2">
-                <FontAwesomeIcon icon={faDatabase} className="w-3.5 h-3.5 text-[#00FF88]" />
-                <span>Cloud Database Endpoint</span>
+                <FontAwesomeIcon icon={faCloud} className="w-3.5 h-3.5 text-[#00FF88]" />
+                <span>Encrypted Vault Sync</span>
               </div>
               <p className="text-[11px] text-neutral-500 mt-0.5">
-                {cloudConfig?.configured
-                  ? `Connected: ${cloudConfig.masked_url}`
-                  : 'Not configured — operating in offline local-first mode'}
+                {syncSignedIn
+                  ? `Signed in as ${syncStatus?.email}${
+                      syncStatus?.last_sync
+                        ? ` · Last synced ${new Date(syncStatus.last_sync).toLocaleString()}`
+                        : ' · Not synced yet'
+                    }`
+                  : syncStatus?.configured
+                  ? 'Local-only mode. Sign in to enable encrypted sync.'
+                  : 'Sync backend not configured in this build.'}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setEditingDbUrl(!editingDbUrl)}
-              className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-white transition-all cursor-pointer"
-            >
-              {editingDbUrl ? 'Close' : cloudConfig?.configured ? 'Configure' : 'Connect Cloud Database'}
-            </button>
+            {syncSignedIn && onSync && (
+              <button
+                type="button"
+                onClick={handleSyncNow}
+                disabled={isSyncing}
+                className="flex items-center justify-center space-x-1.5 px-3 py-2 rounded-xl bg-[#00FF88]/10 hover:bg-[#00FF88]/20 border border-[#00FF88]/25 text-xs font-semibold text-[#00FF88] transition-all cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                <FontAwesomeIcon
+                  icon={faArrowsRotate}
+                  className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`}
+                />
+                <span>{isSyncing ? 'Syncing...' : 'Sync Now'}</span>
+              </button>
+            )}
+            {!syncSignedIn && syncStatus?.configured && onOpenSync && (
+              <button
+                type="button"
+                onClick={onOpenSync}
+                className="flex items-center justify-center space-x-1.5 px-3 py-2 rounded-xl bg-[#00FF88] hover:bg-[#00E676] text-black text-xs font-bold transition-all cursor-pointer shrink-0"
+              >
+                <FontAwesomeIcon icon={faCloud} className="w-3.5 h-3.5" />
+                <span>Sign In to Enable Sync</span>
+              </button>
+            )}
           </div>
 
-          {editingDbUrl && (
-            <div className="p-3 rounded-xl bg-white/[0.02] border border-[#00FF88]/20 space-y-2.5 animate-in fade-in">
-              <p className="text-[11px] text-neutral-400">
-                Connect any remote SQL database (Supabase, Neon, CockroachDB, or self-hosted) for encrypted cross-device synchronization:
-              </p>
-              <div className="flex items-center h-[38px] bg-[#050806] border border-white/10 rounded-xl px-3 focus-within:border-[#00FF88] transition-all">
-                <FontAwesomeIcon icon={faPlug} className="w-3.5 h-3.5 text-neutral-500 mr-2" />
-                <input
-                  type="text"
-                  value={dbUrlInput}
-                  onChange={(e) => setDbUrlInput(e.target.value)}
-                  placeholder="postgresql://user:password@host:5432/dbname"
-                  className="w-full bg-transparent text-xs text-white placeholder-neutral-600 focus:outline-none font-mono"
-                />
-              </div>
-
-              {dbTestMessage && (
-                <div
-                  className={`p-2 rounded-lg text-[11px] flex items-center space-x-2 ${
-                    dbTestMessage.success
-                      ? 'bg-emerald-950/40 border border-emerald-500/30 text-emerald-300'
-                      : 'bg-red-950/40 border border-red-500/30 text-red-300'
-                  }`}
-                >
-                  <FontAwesomeIcon
-                    icon={dbTestMessage.success ? faCircleCheck : faCircleExclamation}
-                    className="w-3.5 h-3.5 flex-shrink-0"
-                  />
-                  <span>{dbTestMessage.text}</span>
-                </div>
-              )}
-
-              <div className="flex items-center space-x-2 pt-1">
-                <button
-                  type="button"
-                  onClick={handleTestDb}
-                  disabled={isTestingDb || !dbUrlInput.trim()}
-                  className="flex-1 py-1.5 px-3 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-neutral-200 transition-all cursor-pointer disabled:opacity-40"
-                >
-                  {isTestingDb ? (
-                    <span className="flex items-center justify-center space-x-1.5">
-                      <FontAwesomeIcon icon={faArrowsRotate} className="w-3 h-3 animate-spin" />
-                      <span>Testing...</span>
-                    </span>
-                  ) : (
-                    'Test Connection'
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSaveDb}
-                  disabled={!dbUrlInput.trim()}
-                  className="flex-1 py-1.5 px-3 rounded-lg bg-[#00FF88] hover:bg-[#00E676] text-black text-xs font-bold transition-all cursor-pointer disabled:opacity-40 shadow-[0_0_12px_rgba(0,255,136,0.2)]"
-                >
-                  Save & Connect
-                </button>
-                {cloudConfig?.configured && (
-                  <button
-                    type="button"
-                    onClick={handleDisconnectDb}
-                    className="py-1.5 px-3 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xs transition-all cursor-pointer border border-red-500/20"
-                  >
-                    Disconnect
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
+          <div className="p-3 rounded-xl bg-white/[0.02] border border-[#00FF88]/15">
+            <p className="text-[11px] text-neutral-400 leading-relaxed">
+              Sync stores one encrypted vault blob. Your master password never leaves this device, and the server cannot read your accounts.
+            </p>
+          </div>
         </div>
       </section>
 

@@ -1,12 +1,15 @@
 use crate::crypto::cipher::{decrypt_envelope, encrypt_envelope};
 use crate::crypto::kdf::{derive_master_key, generate_salt};
 use crate::crypto::totp::{Algorithm, OtpEngine, TotpConfig};
+use crate::models::UserProfile;
 
 use crate::platform::dpapi::{dpapi_protect, dpapi_unprotect};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use subtle::ConstantTimeEq;
 use zeroize::Zeroize;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -24,6 +27,9 @@ pub struct AccountRecord {
     pub group_id: Option<String>,
     pub created_at: u64,
     pub updated_at: u64,
+    /// Tombstone used to propagate deletions across devices.
+    #[serde(default)]
+    pub deleted_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,10 +58,13 @@ pub struct VaultHeader {
     pub version: u32,
     pub salt: Vec<u8>,
     pub dpapi_wrapped_verifier: Option<Vec<u8>>,
+    /// Keyed verifier used to reject an incorrect master password without touching account data.
+    #[serde(default)]
+    pub verifier: Option<Vec<u8>>,
     pub accounts: Vec<AccountRecord>,
     pub settings: Option<VaultSettings>,
     #[serde(default)]
-    pub user: Option<crate::storage::db::UserProfile>,
+    pub user: Option<UserProfile>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -73,7 +82,7 @@ pub struct VaultStorage {
     pub master_key: Option<[u8; 32]>,
     pub header: Option<VaultHeader>,
     pub is_unlocked: bool,
-    pub current_user: Option<crate::storage::db::UserProfile>,
+    pub current_user: Option<UserProfile>,
 }
 
 impl VaultStorage {
@@ -98,6 +107,13 @@ impl VaultStorage {
         self.vault_file.exists()
     }
 
+    fn replace_master_key(&mut self, key: [u8; 32]) {
+        if let Some(mut old) = self.master_key.take() {
+            old.zeroize();
+        }
+        self.master_key = Some(key);
+    }
+
     /// Initializes a brand new vault with master password
     pub fn initialize_new_vault(&mut self, password: &str) -> Result<(), String> {
         self.initialize_new_vault_with_salt(password, None)
@@ -115,11 +131,27 @@ impl VaultStorage {
         // Wrap master verification token with DPAPI for fast biometric/local unlocking
         let dpapi_wrapped = dpapi_protect(&derived.0).ok();
 
-        let existing_accounts = self
+        let mut existing_accounts = self
             .header
             .as_ref()
             .map(|h| h.accounts.clone())
             .unwrap_or_default();
+
+        // If an unlocked vault is being re-initialized, carry its accounts forward under the new key.
+        if !existing_accounts.is_empty() {
+            let old_key = self.master_key.ok_or_else(|| {
+                "Unlock the existing vault before initializing a new one.".to_string()
+            })?;
+            if old_key != derived.0 {
+                for acc in existing_accounts.iter_mut() {
+                    let plain = decrypt_envelope(&old_key, &acc.encrypted_secret).map_err(|_| {
+                        "Could not re-encrypt the existing vault. Unlock it first.".to_string()
+                    })?;
+                    acc.encrypted_secret = encrypt_envelope(&derived.0, &plain.0)?;
+                }
+            }
+        }
+
         let existing_settings = self
             .header
             .as_ref()
@@ -130,12 +162,16 @@ impl VaultStorage {
             version: 1,
             salt: salt_vec,
             dpapi_wrapped_verifier: dpapi_wrapped,
+            verifier: Some(compute_verifier(&derived.0)),
             accounts: existing_accounts,
             settings: existing_settings,
-            user: self.current_user.clone(),
+            user: self
+                .current_user
+                .clone()
+                .or_else(|| self.header.as_ref().and_then(|h| h.user.clone())),
         };
 
-        self.master_key = Some(derived.0);
+        self.replace_master_key(derived.0);
         self.header = Some(header);
         self.is_unlocked = true;
 
@@ -151,67 +187,69 @@ impl VaultStorage {
         let raw = fs::read(&self.vault_file)
             .map_err(|e| format!("Failed to read vault: {}", e))?;
 
-        let header: VaultHeader = serde_json::from_slice(&raw)
+        let mut header: VaultHeader = serde_json::from_slice(&raw)
             .map_err(|e| format!("Failed to parse vault format: {}", e))?;
 
         let derived = derive_master_key(password, &header.salt)?;
+        if !header_key_matches(&header, &derived.0) {
+            return Err("Invalid master password".to_string());
+        }
+
+        // Migrate legacy vaults that predate the verifier field.
+        let mut should_save = false;
+        if header.verifier.is_none() {
+            header.verifier = Some(compute_verifier(&derived.0));
+            should_save = true;
+        }
 
         if self.current_user.is_none() {
             self.current_user = header.user.clone();
         }
-        self.master_key = Some(derived.0);
+        self.replace_master_key(derived.0);
         self.header = Some(header);
         self.is_unlocked = true;
+
+        if should_save {
+            let _ = self.save_to_disk();
+        }
 
         Ok(())
     }
 
-    /// Synchronizes local vault salt and master key with cloud salt/key, re-encrypting any local-only records
-    pub fn sync_crypto_with_cloud(
-        &mut self,
-        password: &str,
-        cloud_salt: Option<&[u8]>,
-        cloud_key: Option<&[u8]>,
-    ) -> Result<(), String> {
-        let target_salt = cloud_salt
-            .map(|s| s.to_vec())
-            .or_else(|| self.header.as_ref().map(|h| h.salt.clone()))
-            .unwrap_or_else(|| generate_salt().to_vec());
+    /// Re-encrypts every account with a new salt/key pair.
+    /// Used when a local-only vault is first linked to a sync account.
+    pub fn rekey_to(&mut self, new_salt: &[u8], new_key: &[u8; 32]) -> Result<(), String> {
+        let old_key = self
+            .master_key
+            .as_ref()
+            .ok_or("Vault is locked; unlock it before changing the key")?;
+        let header = self.header.as_mut().ok_or("Vault not loaded")?;
 
-        let new_key_bytes: [u8; 32] = if let Some(ck) = cloud_key {
-            if ck.len() == 32 {
-                let mut arr = [0u8; 32];
-                arr.copy_from_slice(ck);
-                arr
-            } else {
-                derive_master_key(password, &target_salt)?.0
-            }
-        } else {
-            derive_master_key(password, &target_salt)?.0
-        };
-
-        let old_key = self.master_key;
-
-        if let Some(header) = self.header.as_mut() {
-            let mut valid_accounts = Vec::new();
-            for mut acc in header.accounts.drain(..) {
-                if decrypt_envelope(&new_key_bytes, &acc.encrypted_secret).is_ok() {
-                    valid_accounts.push(acc);
-                } else if let Some(ref ok) = old_key {
-                    if let Ok(plain) = decrypt_envelope(ok, &acc.encrypted_secret) {
-                        if let Ok(re_enc) = encrypt_envelope(&new_key_bytes, &plain.0) {
-                            acc.encrypted_secret = re_enc;
-                            valid_accounts.push(acc);
-                        }
+        let mut rekeyed = Vec::with_capacity(header.accounts.len());
+        for acc in header.accounts.iter() {
+            let mut updated = acc.clone();
+            match decrypt_envelope(old_key, &acc.encrypted_secret) {
+                Ok(plain) => {
+                    updated.encrypted_secret = encrypt_envelope(new_key, &plain.0)?;
+                }
+                Err(_) => {
+                    // Already encrypted with the target key (for example, a retry after a partial migration).
+                    if decrypt_envelope(new_key, &acc.encrypted_secret).is_err() {
+                        return Err(format!(
+                            "Could not re-encrypt account '{}'. Export a backup and retry.",
+                            acc.label
+                        ));
                     }
                 }
             }
-            header.accounts = valid_accounts;
-            header.salt = target_salt;
-            header.dpapi_wrapped_verifier = dpapi_protect(&new_key_bytes).ok();
+            rekeyed.push(updated);
         }
 
-        self.master_key = Some(new_key_bytes);
+        header.accounts = rekeyed;
+        header.salt = new_salt.to_vec();
+        header.verifier = Some(compute_verifier(new_key));
+        header.dpapi_wrapped_verifier = dpapi_protect(new_key).ok();
+        self.replace_master_key(*new_key);
         self.is_unlocked = true;
         self.save_to_disk()
     }
@@ -225,7 +263,7 @@ impl VaultStorage {
         let raw = fs::read(&self.vault_file)
             .map_err(|e| format!("Failed to read vault: {}", e))?;
 
-        let header: VaultHeader = serde_json::from_slice(&raw)
+        let mut header: VaultHeader = serde_json::from_slice(&raw)
             .map_err(|e| format!("Failed to parse vault format: {}", e))?;
 
         if let Some(wrapped) = &header.dpapi_wrapped_verifier {
@@ -233,12 +271,23 @@ impl VaultStorage {
             if unwrapped.len() == 32 {
                 let mut key = [0u8; 32];
                 key.copy_from_slice(&unwrapped);
+                if !header_key_matches(&header, &key) {
+                    return Err("DPAPI credential does not match this vault".to_string());
+                }
+                let mut should_save = false;
+                if header.verifier.is_none() {
+                    header.verifier = Some(compute_verifier(&key));
+                    should_save = true;
+                }
                 if self.current_user.is_none() {
                     self.current_user = header.user.clone();
                 }
-                self.master_key = Some(key);
+                self.replace_master_key(key);
                 self.header = Some(header);
                 self.is_unlocked = true;
+                if should_save {
+                    let _ = self.save_to_disk();
+                }
                 return Ok(());
             }
         }
@@ -273,10 +322,7 @@ impl VaultStorage {
 
         let encrypted_secret = encrypt_envelope(key, raw_base32_secret.as_bytes())?;
         let id = uuid::Uuid::new_v4().to_string();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now = now_ms();
 
         let record = AccountRecord {
             id: id.clone(),
@@ -292,6 +338,7 @@ impl VaultStorage {
             group_id,
             created_at: now,
             updated_at: now,
+            deleted_at: None,
         };
 
         if let Some(header) = self.header.as_mut() {
@@ -302,10 +349,17 @@ impl VaultStorage {
         Ok(id)
     }
 
-    /// Deletes an account
+    /// Deletes an account by writing a tombstone, so the deletion can sync to other devices.
     pub fn delete_account(&mut self, id: &str) -> Result<(), String> {
+        let now = now_ms();
         if let Some(header) = self.header.as_mut() {
-            header.accounts.retain(|a| a.id != id);
+            let acc = header
+                .accounts
+                .iter_mut()
+                .find(|a| a.id == id)
+                .ok_or_else(|| "Account not found".to_string())?;
+            acc.deleted_at = Some(now);
+            acc.updated_at = now;
             self.save_to_disk()?;
             Ok(())
         } else {
@@ -331,7 +385,7 @@ impl VaultStorage {
         let acc = header
             .accounts
             .iter_mut()
-            .find(|a| a.id == id)
+            .find(|a| a.id == id && a.deleted_at.is_none())
             .ok_or_else(|| "Account not found".to_string())?;
 
         acc.issuer = issuer;
@@ -357,10 +411,7 @@ impl VaultStorage {
             }
         }
 
-        acc.updated_at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        acc.updated_at = now_ms();
 
         self.save_to_disk()
     }
@@ -371,14 +422,11 @@ impl VaultStorage {
         let acc = header
             .accounts
             .iter_mut()
-            .find(|a| a.id == id)
+            .find(|a| a.id == id && a.deleted_at.is_none())
             .ok_or_else(|| "Account not found".to_string())?;
 
         acc.group_id = group_id;
-        acc.updated_at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        acc.updated_at = now_ms();
 
         self.save_to_disk()
     }
@@ -386,8 +434,13 @@ impl VaultStorage {
     /// Toggles account favorite status
     pub fn toggle_favorite(&mut self, id: &str) -> Result<bool, String> {
         if let Some(header) = self.header.as_mut() {
-            if let Some(acc) = header.accounts.iter_mut().find(|a| a.id == id) {
+            if let Some(acc) = header
+                .accounts
+                .iter_mut()
+                .find(|a| a.id == id && a.deleted_at.is_none())
+            {
                 acc.is_favorite = !acc.is_favorite;
+                acc.updated_at = now_ms();
                 let new_val = acc.is_favorite;
                 self.save_to_disk()?;
                 return Ok(new_val);
@@ -404,6 +457,9 @@ impl VaultStorage {
         let mut results = Vec::new();
 
         for acc in &header.accounts {
+            if acc.deleted_at.is_some() {
+                continue;
+            }
             let Ok(decrypted) = decrypt_envelope(key, &acc.encrypted_secret) else {
                 continue;
             };
@@ -515,7 +571,12 @@ impl VaultStorage {
         if let Some(header) = self.header.as_mut() {
             let mut count = 0;
             for acc in imported_accounts {
-                if !header.accounts.iter().any(|a| a.id == acc.id) {
+                if let Some(existing) = header.accounts.iter_mut().find(|a| a.id == acc.id) {
+                    if acc.updated_at > existing.updated_at {
+                        *existing = acc;
+                        count += 1;
+                    }
+                } else {
                     header.accounts.push(acc);
                     count += 1;
                 }
@@ -534,13 +595,82 @@ impl VaultStorage {
             }
             let serialized = serde_json::to_vec_pretty(header)
                 .map_err(|e| format!("Serialization failure: {}", e))?;
-            fs::write(&self.vault_file, serialized)
+
+            // Write to a temporary file and rename so an interrupted sync/write cannot
+            // leave the vault half-written.
+            let temp_file = self.vault_file.with_extension("tmp");
+            fs::write(&temp_file, serialized)
                 .map_err(|e| format!("Disk write failure: {}", e))?;
+            fs::rename(&temp_file, &self.vault_file)
+                .map_err(|e| format!("Disk replace failure: {}", e))?;
             Ok(())
         } else {
             Err("No active vault header to save".to_string())
         }
     }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn compute_verifier(key: &[u8; 32]) -> Vec<u8> {
+    let mut hasher = Sha256::new();
+    hasher.update(b"RYZ_VAULT_VERIFIER_V1");
+    hasher.update(key);
+    hasher.finalize().to_vec()
+}
+
+fn header_key_matches(header: &VaultHeader, key: &[u8; 32]) -> bool {
+    if let Some(expected) = &header.verifier {
+        let actual = compute_verifier(key);
+        return expected.as_slice().ct_eq(actual.as_slice()).into();
+    }
+
+    // Legacy vaults had no verifier. Verify by attempting to decrypt an existing secret.
+    // Tombstones still contain a valid encrypted secret, so include them here. Trying
+    // every record avoids a single corrupted item locking the user out.
+    if header.accounts.is_empty() {
+        return true;
+    }
+    header
+        .accounts
+        .iter()
+        .any(|acc| decrypt_envelope(key, &acc.encrypted_secret).is_ok())
+}
+
+/// Merge cloud records into local records. Newer `updated_at` wins; on a tie,
+/// a tombstone wins so a deletion cannot be resurrected by a stale device.
+pub fn merge_account_vectors(
+    mut local: Vec<AccountRecord>,
+    remote: Vec<AccountRecord>,
+) -> Vec<AccountRecord> {
+    for incoming in remote {
+        if let Some(existing) = local.iter_mut().find(|a| a.id == incoming.id) {
+            let newer = incoming.updated_at > existing.updated_at;
+            let tombstone_tie = incoming.updated_at == existing.updated_at
+                && incoming.deleted_at.is_some()
+                && existing.deleted_at.is_none();
+            if newer || tombstone_tie {
+                *existing = incoming;
+            }
+        } else {
+            local.push(incoming);
+        }
+    }
+    local
+}
+
+/// Canonical comparison used to avoid uploading an unchanged vault.
+pub fn accounts_equal(left: &[AccountRecord], right: &[AccountRecord]) -> bool {
+    let mut left = left.to_vec();
+    let mut right = right.to_vec();
+    left.sort_by(|a, b| a.id.cmp(&b.id));
+    right.sort_by(|a, b| a.id.cmp(&b.id));
+    serde_json::to_vec(&left).ok() == serde_json::to_vec(&right).ok()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -558,3 +688,54 @@ pub struct ActiveCodeDTO {
 }
 
 pub type SafeVaultState = Arc<Mutex<VaultStorage>>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(id: &str, updated_at: u64, deleted_at: Option<u64>) -> AccountRecord {
+        AccountRecord {
+            id: id.to_string(),
+            issuer: "Example".to_string(),
+            label: format!("{}@example.com", id),
+            encrypted_secret: vec![1, 2, 3],
+            algorithm: Algorithm::SHA1,
+            digits: 6,
+            period: 30,
+            counter: 0,
+            is_hotp: false,
+            is_favorite: false,
+            group_id: None,
+            created_at: 1,
+            updated_at,
+            deleted_at,
+        }
+    }
+
+    #[test]
+    fn merge_prefers_newer_record() {
+        let local = vec![record("a", 10, None)];
+        let remote = vec![record("b", 5, None), record("a", 20, None)];
+        let merged = merge_account_vectors(local, remote);
+
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged.iter().find(|a| a.id == "a").unwrap().updated_at, 20);
+    }
+
+    #[test]
+    fn merge_tombstone_wins_tie() {
+        let local = vec![record("a", 10, None)];
+        let remote = vec![record("a", 10, Some(10))];
+        let merged = merge_account_vectors(local, remote);
+
+        assert_eq!(merged.len(), 1);
+        assert!(merged[0].deleted_at.is_some());
+    }
+
+    #[test]
+    fn account_comparison_is_order_insensitive() {
+        let left = vec![record("a", 1, None), record("b", 2, None)];
+        let right = vec![record("b", 2, None), record("a", 1, None)];
+        assert!(accounts_equal(&left, &right));
+    }
+}

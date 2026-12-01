@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { writeText as writeNativeClipboard } from '@tauri-apps/plugin-clipboard-manager';
-import { ActiveAccount, VaultStatus, ViewMode, UserProfile, DEFAULT_GROUPS } from './types';
+import { ActiveAccount, VaultStatus, ViewMode, UserProfile, SyncAuthResult, DEFAULT_GROUPS } from './types';
 import { TitleBar } from './components/TitleBar';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
@@ -19,6 +19,9 @@ import { isMobile } from './utils/platform';
 
 export const App: React.FC = () => {
   const [vaultStatus, setVaultStatus] = useState<VaultStatus>({ exists: false, is_unlocked: false });
+  const [authInitialMode, setAuthInitialMode] = useState<
+    'local-unlock' | 'local-setup' | 'cloud-login' | 'cloud-register'
+  >('local-unlock');
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [accounts, setAccounts] = useState<ActiveAccount[]>([]);
   const [currentView, setCurrentView] = useState<ViewMode>('all');
@@ -36,6 +39,7 @@ export const App: React.FC = () => {
 
   // Debounced & Rate-Limited Auto-Sync refs
   const syncDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const syncSignedInRef = useRef<boolean>(false);
   const lastSyncTimestampRef = useRef<number>(0);
   const syncTimestampsWindowRef = useRef<number[]>([]);
   const clipboardClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -59,18 +63,23 @@ export const App: React.FC = () => {
   );
 
   // Bidirectional Cloud Synchronization (Rate-limited & Safe)
-  const handleSyncCloud = useCallback(async () => {
-    if (!currentUser) return;
+  const handleSyncCloud = useCallback(async (throwOnError = false) => {
+    if (!currentUser || !syncSignedInRef.current) {
+      if (throwOnError) throw new Error('Sign in to enable encrypted sync.');
+      return;
+    }
     const now = Date.now();
     // Sliding window rate limiter: max 8 syncs per 60s
     syncTimestampsWindowRef.current = syncTimestampsWindowRef.current.filter(
       (ts) => now - ts < 60000
     );
     if (syncTimestampsWindowRef.current.length >= 8) {
+      if (throwOnError) throw new Error('Too many sync requests. Please wait a minute.');
       return;
     }
     // Minimum 1200ms gap between sync calls
     if (now - lastSyncTimestampRef.current < 1200) {
+      if (throwOnError) throw new Error('Please wait a moment before syncing again.');
       return;
     }
 
@@ -78,12 +87,12 @@ export const App: React.FC = () => {
     syncTimestampsWindowRef.current.push(now);
     setIsSyncing(true);
     try {
-      await invoke('sync_vault_from_database');
-      await invoke('sync_vault_to_database');
+      await invoke('sync_now');
       const activeCodes = await invoke<ActiveAccount[]>('get_active_codes');
       setAccounts(activeCodes);
     } catch (err) {
-      console.error('Cloud auto-sync error:', err);
+      console.error('Encrypted auto-sync error:', err);
+      if (throwOnError) throw err;
     } finally {
       setIsSyncing(false);
     }
@@ -133,21 +142,29 @@ export const App: React.FC = () => {
     try {
       const status = await invoke<VaultStatus>('check_vault_status');
       setVaultStatus(status);
+      syncSignedInRef.current = !!status.sync_signed_in;
       if (status.user) {
         setCurrentUser(status.user);
       }
       if (status.is_unlocked) {
         await fetchCodes();
-        if (status.user) {
-          handleSyncCloud();
+        if (status.user && status.sync_signed_in) {
+          try {
+            await invoke('sync_now');
+            await fetchCodes();
+          } catch (syncError) {
+            console.error('Initial encrypted sync failed:', syncError);
+          }
         }
       } else {
         // Attempt DPAPI / Hardware-bound automatic login if session was remembered
         try {
           const autoProfile = await invoke<UserProfile | null>('try_auto_login');
           if (autoProfile) {
+            const refreshed = await invoke<VaultStatus>('check_vault_status');
+            setVaultStatus(refreshed);
+            syncSignedInRef.current = !!refreshed.sync_signed_in;
             setCurrentUser(autoProfile);
-            setVaultStatus({ exists: true, is_unlocked: true, user: autoProfile });
             await fetchCodes();
           }
         } catch (e) {
@@ -231,6 +248,8 @@ export const App: React.FC = () => {
     });
     const status = await invoke<VaultStatus>('check_vault_status');
     setVaultStatus(status);
+    syncSignedInRef.current = !!status.sync_signed_in;
+    setAuthInitialMode('local-unlock');
     if (status.user) {
       setCurrentUser(status.user);
     }
@@ -244,40 +263,65 @@ export const App: React.FC = () => {
     });
     const status = await invoke<VaultStatus>('check_vault_status');
     setVaultStatus(status);
+    syncSignedInRef.current = !!status.sync_signed_in;
+    setAuthInitialMode('local-unlock');
     if (status.user) {
       setCurrentUser(status.user);
     }
     await fetchCodes();
   };
 
-  // Cloud Auth Handlers: Login & Register (Optional Cloud Sync)
-  const handleLogin = async (identifier: string, pass: string, rememberMe: boolean) => {
-    const profile = await invoke<UserProfile>('login_user', {
-      identifier,
+  // Encrypted Sync Auth Handlers: Login & Register (Optional)
+  const handleLogin = async (email: string, pass: string, rememberMe: boolean) => {
+    const result = await invoke<SyncAuthResult>('sync_login', {
+      email,
       password: pass,
       rememberMe,
     });
-    setCurrentUser(profile);
-    setVaultStatus({ exists: true, is_unlocked: true, user: profile, cloud_configured: true });
+    setCurrentUser(result.profile);
+    syncSignedInRef.current = true;
+    setAuthInitialMode('local-unlock');
+    setVaultStatus({
+      exists: true,
+      is_unlocked: true,
+      user: result.profile,
+      sync_configured: true,
+      sync_signed_in: true,
+    });
     await fetchCodes();
   };
 
   const handleRegister = async (username: string, email: string, pass: string, rememberMe: boolean) => {
-    const profile = await invoke<UserProfile>('register_user', {
+    const result = await invoke<SyncAuthResult>('sync_register', {
       username,
       email,
       password: pass,
       rememberMe,
     });
-    setCurrentUser(profile);
-    setVaultStatus({ exists: true, is_unlocked: true, user: profile, cloud_configured: true });
+    setCurrentUser(result.profile);
+    syncSignedInRef.current = result.signed_in;
+    setAuthInitialMode('local-unlock');
+    setVaultStatus({
+      exists: true,
+      is_unlocked: true,
+      user: result.profile,
+      sync_configured: true,
+      sync_signed_in: result.signed_in,
+    });
     await fetchCodes();
+    if (result.needs_email_confirmation) {
+      window.alert(
+        'Account created. Check your email to confirm it, then sign in to finish enabling sync. Your vault is available locally in the meantime.'
+      );
+    }
   };
 
   const handleUnlockWindowsHello = async () => {
     await invoke('unlock_with_windows_hello');
     const status = await invoke<VaultStatus>('check_vault_status');
     setVaultStatus(status);
+    syncSignedInRef.current = !!status.sync_signed_in;
+    setAuthInitialMode('local-unlock');
     if (status.user) {
       setCurrentUser(status.user);
     }
@@ -290,15 +334,29 @@ export const App: React.FC = () => {
     setAccounts([]);
   };
 
+  const handleOpenSync = async () => {
+    setAuthInitialMode('cloud-login');
+    await handleLock();
+  };
+
   const handleLogout = async () => {
     await invoke('logout_user');
+    const status = await invoke<VaultStatus>('check_vault_status');
+    setVaultStatus(status);
+    syncSignedInRef.current = !!status.sync_signed_in;
+    setAuthInitialMode('local-unlock');
     setCurrentUser(null);
-    setVaultStatus({ exists: false, is_unlocked: false, user: null });
     setAccounts([]);
   };
 
   const handleResetVault = async () => {
+    // Sign out of sync first so resetting the local vault cannot leave a stale session behind.
+    try {
+      await invoke('logout_user');
+    } catch {}
     await invoke('reset_vault');
+    syncSignedInRef.current = false;
+    setAuthInitialMode('local-setup');
     setCurrentUser(null);
     setVaultStatus({ exists: false, is_unlocked: false, user: null });
     setAccounts([]);
@@ -445,8 +503,8 @@ export const App: React.FC = () => {
             onRegister={handleRegister}
             onUnlockWindowsHello={handleUnlockWindowsHello}
             onResetVault={handleResetVault}
-            initialMode={vaultStatus.exists ? 'local-unlock' : 'local-setup'}
-            cloudConfigured={vaultStatus.cloud_configured}
+            initialMode={vaultStatus.exists ? authInitialMode : 'local-setup'}
+            syncConfigured={vaultStatus.sync_configured}
           />
         </div>
       );
@@ -473,9 +531,10 @@ export const App: React.FC = () => {
           {currentView === 'settings' ? (
             <SettingsScreen
               currentUser={currentUser}
-              onSync={handleSyncCloud}
+              onSync={() => handleSyncCloud(true)}
               onLock={handleLock}
               onLogout={handleLogout}
+              onOpenSync={handleOpenSync}
               isSyncing={isSyncing}
             />
           ) : currentView === 'groups' ? (
@@ -676,7 +735,7 @@ export const App: React.FC = () => {
                     </div>
                     <h3 className="text-sm font-semibold text-neutral-300">No authenticator accounts found</h3>
                     <p className="text-xs text-neutral-500 max-w-sm mt-1 mb-4">
-                      Add an account manually, scan a QR code screenshot, or sync from cloud.
+                      Add an account manually, scan a QR code screenshot, or sync from your encrypted account.
                     </p>
                     <div className="flex flex-wrap items-center justify-center gap-2.5">
                       <button

@@ -36,7 +36,7 @@ Since **Twilio discontinued the Authy Desktop app**, millions of users and devel
 **RYZ Authenticator** solves this with a native **Rust + Tauri 2.0** core:
 - **Ultra-Lightweight:** Uses **~25–35 MB RAM** on desktop (`0.0%` idle CPU) and launches cold in **<400ms**.
 - **True Cross-Platform:** Native builds for **Windows 10/11**, **macOS (Apple Silicon & Intel)**, **Linux**, **Android**, and **iOS**.
-- **Zero-Knowledge Encryption:** Every secret is encrypted locally using **XChaCha20-Poly1305** and **Argon2id** (`m=64MB, t=3, p=4`). Plaintext Base32 seeds never enter WebView JavaScript memory or leave your device unencrypted.
+- **Zero-Knowledge Encryption:** Every secret is encrypted locally using **XChaCha20-Poly1305** and **Argon2id** (`m=64MB, t=3, p=4`). Stored seeds are never returned to the WebView; during account entry the Base32 seed is passed once to Rust and encrypted immediately. Sync uploads only ciphertext.
 - **Hardware Anti-Theft Binding:** Sessions are cryptographically bound to your hardware (**Windows DPAPI + Motherboard `MachineGuid`**, **macOS Secure Enclave**, **Android Keystore**). Stolen vault files cannot be decrypted on another machine.
 
 ---
@@ -77,7 +77,7 @@ Click **+ Add Account** in the header:
 
 ### 4. Encrypted Backups & Multi-Device Cloud Sync
 - **Offline Encrypted Backups (`.ryzbackup`):** Export your entire vault from **Settings → Encrypted Vault Backup & Restore**. Backup files are encrypted with **XChaCha20-Poly1305** and **Argon2id**—zero plaintext secrets ever touch your disk.
-- **Real-Time Zero-Knowledge Sync:** Sign in to automatically sync your encrypted vault across your desktop and mobile devices with automatic offline fallback.
+- **Real-Time Zero-Knowledge Sync:** Sign in with an email and your master password — no database setup, no connection strings. The server stores one encrypted vault blob and can never read your accounts. Sync runs automatically with offline fallback.
 
 ---
 
@@ -87,6 +87,7 @@ Click **+ Add Account** in the header:
 - **Hardware-Bound Session Encryption:**
   - **Windows:** Wraps session state with **Windows DPAPI (`CryptProtectData`)** + motherboard `MachineGuid` + Windows Hello biometric/PIN unlock.
   - **macOS / Linux / Android / iOS:** Binds local session keys to hardware/OS identifiers with XChaCha20-Poly1305.
+- **Encrypted Blob Sync:** The sync backend stores only an XChaCha20-Poly1305 ciphertext of the account array. Issuers, labels, and OTP secrets never leave the device in plaintext, and the vault key is never uploaded. See [`docs/SYNC_SETUP.md`](docs/SYNC_SETUP.md) to configure a backend.
 - **Persistent Brute-Force Protection:**
   - Tracks failed authentication attempts on disk (`ryz_lockout_policy.bin`) so restarting the process cannot reset lockout timers.
   - Enforces exponential backoff (`30s` → `60s` → `120s` → `300s`) after 5 failed attempts and a `600ms` submission debounce.

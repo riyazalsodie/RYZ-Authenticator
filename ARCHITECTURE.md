@@ -1,6 +1,7 @@
 # RYZ Auth — Enterprise-Grade Architecture & Security Specification
 
-**Version:** 1.1.0  
+**Version:** 1.2.0
+
 **Author:** R ! Y 4 Z  
 **Classification:** Open Architecture / Zero-Knowledge Cryptographic Standard  
 **Target Environment:** Windows 10/11 (x86_64, aarch64), Linux (Wayland/X11), macOS (Apple Silicon / Intel)
@@ -12,7 +13,7 @@
 **RYZ Auth** is an open-standard, security-first desktop authenticator built on **Tauri v2**, **Rust**, and **React 19 + TypeScript**. It eliminates the common architectural vulnerabilities present in legacy electronic authenticators: plaintext database caches, unzeroed runtime memory, cloud telemetry leakage, and web-view secret exfiltration.
 
 ### Core Value Pillars
-- **Zero-Trust Local Core:** The frontend webview *never* receives, caches, or touches raw cryptographic secrets (TOTP base32/hex seeds). The Rust core computes time-step HMAC codes in a protected enclave and passes only transient ephemeral display tokens across IPC.
+- **Zero-Trust Local Core:** The frontend webview never receives stored cryptographic secrets (TOTP base32/hex seeds) back from Rust. During account creation the seed is passed once over IPC and encrypted immediately; after that the Rust core computes time-step HMAC codes and passes only transient display tokens across IPC.
 - **Envelope Encryption at Rest:** Vault records are protected using **XChaCha20-Poly1305** authenticated encryption with keys derived via **Argon2id** (memory-hard, side-channel resistant), wrapped natively with **Windows DPAPI** and **Windows Hello (User Credential Cryptographic Provider)**.
 - **End-to-End Encrypted (E2EE) Zero-Knowledge Cloud Sync:** Remote synchronization stores strictly client-encrypted blobs; the remote cloud infrastructure is completely blind to vault plaintext, device identities, and master keys.
 - **Sub-Second Native Performance:** Instant startup (<400ms cold, <80ms warm), zero idle CPU footprint (0.0%), and under 35 MB base memory footprint.
@@ -38,7 +39,7 @@
 |                             RUST BACKEND                                |
 |                                                                         |
 |  +-------------------------------------------------------------------+  |
-|  | Cryptographic Core (`zeroize`, `secrecy`, `ring`, `argon2`)        |  |
+|  | Cryptographic Core (`zeroize`, `ring`, `argon2`)                  |  |
 |  | - RFC 6238 (TOTP) / RFC 4226 (HOTP) Engine                        |  |
 |  | - Constant-time HMAC computation (SHA1, SHA256, SHA512)            |  |
 |  | - Volatile memory zeroization on drop                              |  |
@@ -61,7 +62,7 @@
 
 ### Defense-in-Depth Cryptographic Isolation
 1. **Frontend Sandboxing:** IPC isolation prevents any XSS script injection from issuing direct storage reads. The IPC surface exposes *zero* queries that return raw secret strings.
-2. **Process Memory Protection:** Secrets are allocated inside Rust pinned heap buffers wrapped with `zeroize::ZeroizeOnDrop` and `secrecy::Secret<Vec<u8>>`. Upon completion of HMAC calculations, sensitive intermediate buffers (`K`, `ipad`, `opad`) are wiped using assembly-level memory barriers (`std::sync::atomic::compiler_fence`).
+2. **Process Memory Protection:** Secrets are allocated inside Rust pinned heap buffers wrapped with `zeroize::ZeroizeOnDrop`. Upon completion of HMAC calculations, sensitive intermediate buffers (`K`, `ipad`, `opad`) are wiped using assembly-level memory barriers (`std::sync::atomic::compiler_fence`).
 3. **Anti-Dumping Countermeasures (Windows):** `SetProcessMitigationPolicy` flags enabled on boot:
    - `ProcessSignaturePolicy` (prevent loading unsigned DLLs)
    - `ProcessStrictHandleCheckPolicy`
@@ -132,10 +133,13 @@ Device A (Author)                                  Device B (Receiver)
                        - Zero OTP Derivations
 ```
 
-### Sync Protocol Specification
-- **Storage Backend Selection:** Recommends **Cloudflare Workers + D1 / Durable Objects** (or a self-hostable stateless Rust relay server) for ultra-low latency globally distributed edge endpoints with zero credential awareness.
-- **Conflict Resolution:** **State-based CRDT (Conflict-free Replicated Data Type)** with Vector Clocks. Deleted items use monotonic tombstone flags ($t_{\text{deleted}}$) to ensure synchronization consistency across offline partitions.
-- **Device Pairing Exchange:** PAKE protocol (SPAKE2+ or SAS-verified ephemeral X25519 ECDH exchange over QR code) allowing pairing between two devices without exposing master credentials.
+### Implemented v1 Protocol
+- **Storage Backend:** **Supabase Auth + PostgREST** (or a compatible self-hosted endpoint) stores one row per user containing an encrypted vault blob, a version number, and a timestamp. The app never connects to PostgreSQL directly and never accepts a database URL.
+- **Key Derivation:** `salt = SHA-256("RYZ_SYNC_SALT_V1:" + lowercase(email))`, `vault_key = Argon2id(master password, salt)`, and `auth_key = HKDF-SHA256(vault_key, "RYZ_AUTH_KEY_V1")`. Supabase receives only `auth_key`; it never receives the master password or the vault key.
+- **Encrypted Blob:** The full account array, including issuers, labels, and encrypted OTP secrets, is serialized and encrypted with XChaCha20-Poly1305 before upload. The server sees only opaque ciphertext.
+- **Conflict Resolution:** Optimistic concurrency using the `version` column. Each sync pulls, decrypts, merges by account `id` and `updated_at`, and retries a conflicting push up to three times. Deleted items use monotonic tombstone flags (`deleted_at`) so offline devices cannot resurrect them.
+- **Transport:** HTTPS only through `reqwest` with rustls. The Supabase anon key is public; Row Level Security (`auth.uid() = user_id`) is the per-user isolation boundary.
+- **Device Pairing / PAKE:** Scheduled for a later release. The current implementation uses email + master password on each device.
 
 ---
 
@@ -143,10 +147,10 @@ Device A (Author)                                  Device B (Receiver)
 
 | Threat Vector | Attack Scenario | RYZ Auth Mitigation Strategy | Residual Risk |
 | :--- | :--- | :--- | :--- |
-| **Malware File Read** | Infostealer steals `%APPDATA%/RYZAuth/vault.db` | Whole-file envelope encryption (XChaCha20-Poly1305) + Argon2id master key. Attacker acquires unusable high-entropy ciphertext. | Master password dictionary attacks if user chooses an insecure password (mitigated via zxcvbn entropy floor). |
+| **Malware File Read** | Infostealer steals the local vault file | Per-record XChaCha20-Poly1305 secret encryption + Argon2id master key. Attacker cannot recover OTP seeds without the master password. | Issuer/label metadata is still visible in the local JSON header; full header envelope encryption is planned. Master password dictionary attacks are mitigated by the password strength meter. |
 | **Memory Scraping** | Dump of `ryz-auth.exe` process heap via tools like Mimikatz or ProcDump. | Rust `ZeroizeOnDrop`, pinned short-lived buffers, secrets never passed to webview memory. Code computation done strictly in ephemeral stack allocations. | Kernel-level drivers with active hypervisor inspection (inherent OS-level limitation). |
 | **Stolen Laptop** | Physical access to powered-off laptop. | DPAPI user context + TPM 2.0 binding + optional cold master password lock requirement. | Cold-boot memory attacks on unhibernated RAM (mitigated by prompt auto-lock timer). |
-| **Cloud Breach** | Central sync server compromised. | Server stores only opaque ciphertext blobs, zero cryptographic keys, and zero account metadata. | Metadata analysis (record payload sizes and sync frequency). Mitigated with deterministic padding. |
+| **Cloud Breach** | Central sync server compromised. | Server stores only opaque ciphertext blobs and the account email used for authentication. It has zero vault keys, zero plaintext OTP secrets, and zero issuer/label metadata. | Metadata analysis (blob size and sync frequency). Mitigated with deterministic padding as a future enhancement. |
 | **Clipboard Snooping** | Third-party background apps monitoring clipboard events. | Native OS clipboard timeout (wipes clipboard after 30 seconds) + custom Windows clipboard sequence token checking. | Instant clipboard grabbers reading buffer during the active 30s window. |
 | **MitM / DNS Poisoning**| TLS interception on sync channel. | TLS 1.3 only, Certificate Pinning on sync client endpoints, payload encrypted client-side prior to network transit. | Compromised enterprise root CA installed directly on client OS (mitigated by E2EE layer). |
 
@@ -239,17 +243,15 @@ src-tauri/
 │   │   └── clipboard.rs          # Auto-clearing secure clipboard manager
 │   ├── storage/                  # Persistence layer
 │   │   ├── mod.rs
-│   │   ├── db.rs                 # SQLite connection & migrations
-│   │   └── repository.rs         # Account and Group CRUD operations
-│   ├── sync/                     # Cloud synchronization engine
-│   │   ├── mod.rs
-│   │   ├── crdt.rs               # State vector reconciliation
-│   │   └── client.rs             # E2EE sync networking client
+│   │   └── vault.rs              # Local vault, tombstones, rekeying, backups
+│   ├── sync/                     # Encrypted sync engine
+│   │   ├── mod.rs                # Supabase session + encrypted blob transport
+│   │   ├── config.rs             # Env/file backend configuration
+│   │   └── crypto.rs             # Key derivation + payload encryption
 │   └── commands/                 # IPC Dispatchers (Zero raw secret leakage)
 │       ├── mod.rs
-│       ├── auth_commands.rs      # Unlock, lock, check status
-│       ├── vault_commands.rs     # Get codes, add account, delete, favorite
-│       └── backup_commands.rs    # Export/import encrypted backups
+│       ├── sync_commands.rs      # Sync account, status, pull/merge/push
+│       └── vault_commands.rs     # Vault operations, settings, backups, window
 ```
 
 ---

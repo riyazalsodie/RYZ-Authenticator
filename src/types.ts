@@ -23,13 +23,24 @@ export interface VaultStatus {
   exists: boolean;
   is_unlocked: boolean;
   user?: UserProfile | null;
-  cloud_configured?: boolean;
+  sync_configured?: boolean;
+  sync_signed_in?: boolean;
 }
 
-export interface CloudConfig {
+export interface SyncAuthResult {
+  profile: UserProfile;
+  needs_email_confirmation: boolean;
+  signed_in: boolean;
+}
+
+export interface SyncStatus {
   configured: boolean;
-  masked_url: string;
-  raw_url: string;
+  signed_in: boolean;
+  email?: string | null;
+  username?: string | null;
+  user_id?: string | null;
+  last_sync?: number | null;
+  is_unlocked: boolean;
 }
 
 export type ViewMode = 'all' | 'favorites' | 'groups' | 'settings';

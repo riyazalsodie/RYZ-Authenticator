@@ -58,6 +58,7 @@ jobs:
           args: ${{ matrix.args }}
 
   release-android:
+    needs: release
     permissions:
       contents: write
     runs-on: ubuntu-22.04
@@ -91,6 +92,9 @@ jobs:
 
       - name: Install NPM Dependencies
         run: npm ci
+
+      - name: Initialize Android Project
+        run: npx tauri android init
 
       - name: Build & Sign Universal Android APK
         run: |

@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { invoke } from '@tauri-apps/api/core';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
   getRememberLabel,
@@ -19,13 +18,7 @@ import {
   faEnvelope,
   faShieldHalved,
   faCloud,
-  faGear,
-  faDatabase,
-  faCircleCheck,
-  faPlug,
-  faArrowLeft,
 } from '@fortawesome/free-solid-svg-icons';
-import type { CloudConfig } from '../types';
 
 export interface AuthModalProps {
   onLogin: (identifier: string, pass: string, rememberMe: boolean) => Promise<void>;
@@ -35,7 +28,7 @@ export interface AuthModalProps {
   onUnlockWindowsHello: () => Promise<void>;
   onResetVault: () => Promise<void>;
   initialMode?: 'local-unlock' | 'local-setup' | 'cloud-login' | 'cloud-register';
-  cloudConfigured?: boolean;
+  syncConfigured?: boolean;
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
@@ -46,18 +39,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onUnlockWindowsHello,
   onResetVault,
   initialMode = 'local-unlock',
-  cloudConfigured = false,
+  syncConfigured = false,
 }) => {
   const [mode, setMode] = useState<'local-unlock' | 'local-setup' | 'cloud-login' | 'cloud-register'>(initialMode);
-
-  // Cloud Database Configuration Drawer State
-  const [isCloudConfigured, setIsCloudConfigured] = useState<boolean>(cloudConfigured);
-  const [showDbConfigDrawer, setShowDbConfigDrawer] = useState<boolean>(false);
-  const [customDbUrl, setCustomDbUrl] = useState<string>('');
-  const [maskedDbUrl, setMaskedDbUrl] = useState<string>('');
-  const [isTestingDb, setIsTestingDb] = useState<boolean>(false);
-  const [dbTestResult, setDbTestResult] = useState<{ success: boolean; message: string } | null>(null);
-  const [isSavingDb, setIsSavingDb] = useState<boolean>(false);
 
   // Local Vault fields
   const [localPassword, setLocalPassword] = useState('');
@@ -87,23 +71,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [failedAttempts, setFailedAttempts] = useState(0);
   const [lockoutSeconds, setLockoutSeconds] = useState(0);
   const lastSubmitTimeRef = useRef<number>(0);
-
-  // Query cloud configuration on mount
-  useEffect(() => {
-    const fetchCloudConfig = async () => {
-      try {
-        const config = await invoke<CloudConfig>('get_cloud_config');
-        setIsCloudConfigured(config.configured);
-        setMaskedDbUrl(config.masked_url);
-        if (config.raw_url) {
-          setCustomDbUrl(config.raw_url);
-        }
-      } catch (err) {
-        console.error('Failed to get cloud config:', err);
-      }
-    };
-    fetchCloudConfig();
-  }, []);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -190,71 +157,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     const lockMatch = cleanMsg.match(/lockout\s*active.*?wait\s*(\d+)\s*s/i) || cleanMsg.match(/try again in\s*(\d+)\s*s/i);
     if (lockMatch && lockMatch[1]) {
       setLockoutSeconds(parseInt(lockMatch[1], 10));
-    } else {
-      setFailedAttempts((prev) => {
-        const next = prev + 1;
-        if (next >= 5) {
-          const lockTime = Math.min(30 * Math.pow(2, next - 5), 300);
-          setLockoutSeconds(lockTime);
-        }
-        return next;
-      });
-    }
-  };
-
-  // Test Cloud DB Connection
-  const handleTestConnection = async () => {
-    if (!customDbUrl.trim()) {
-      setDbTestResult({ success: false, message: 'Please enter a database connection URL.' });
       return;
     }
-    setIsTestingDb(true);
-    setDbTestResult(null);
-    try {
-      const msg = await invoke<string>('test_cloud_connection', { dbUrl: customDbUrl.trim() });
-      setDbTestResult({ success: true, message: msg || 'Connected successfully!' });
-    } catch (err: any) {
-      setDbTestResult({ success: false, message: err?.toString() || 'Connection failed.' });
-    } finally {
-      setIsTestingDb(false);
-    }
-  };
 
-  // Save Cloud DB Connection
-  const handleSaveDbConfig = async () => {
-    if (!customDbUrl.trim()) {
-      setDbTestResult({ success: false, message: 'Please enter a database connection URL.' });
-      return;
-    }
-    setIsSavingDb(true);
-    setDbTestResult(null);
-    try {
-      await invoke('save_cloud_config', { dbUrl: customDbUrl.trim() });
-      const config = await invoke<CloudConfig>('get_cloud_config');
-      setIsCloudConfigured(config.configured);
-      setMaskedDbUrl(config.masked_url);
-      setShowDbConfigDrawer(false);
-      setDbTestResult(null);
-      setError(null);
-    } catch (err: any) {
-      setDbTestResult({ success: false, message: err?.toString() || 'Failed to save configuration.' });
-    } finally {
-      setIsSavingDb(false);
-    }
-  };
+    // Only credential failures should count toward the local lockout. Network,
+    // configuration, and email-confirmation messages must not lock the user out.
+    const isCredentialError =
+      /invalid|incorrect|credential|master password/i.test(cleanMsg) &&
+      !/network|connect|timed out|confirm|not configured|too many|rate limit|already exists/i.test(cleanMsg);
+    if (!isCredentialError) return;
 
-  // Disconnect Cloud DB
-  const handleDisconnectDb = async () => {
-    try {
-      await invoke('disconnect_cloud_db');
-      setIsCloudConfigured(false);
-      setMaskedDbUrl('');
-      setCustomDbUrl('');
-      setShowDbConfigDrawer(false);
-      setDbTestResult(null);
-    } catch (err: any) {
-      setError(err?.toString() || 'Failed to disconnect cloud database');
-    }
+    setFailedAttempts((prev) => {
+      const next = prev + 1;
+      if (next >= 5) {
+        const lockTime = Math.min(30 * Math.pow(2, next - 5), 300);
+        setLockoutSeconds(lockTime);
+      }
+      return next;
+    });
   };
 
   // Local Unlock Submit
@@ -315,7 +235,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       await onLogin(cleanId, loginPassword, rememberMe);
       setFailedAttempts(0);
     } catch (err: any) {
-      handleAuthError(err, 'Cloud authentication failed. Check your network or credentials.');
+      handleAuthError(err, 'Sync sign-in failed. Check your network or credentials.');
     } finally {
       setLoading(false);
     }
@@ -402,18 +322,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               ? mode === 'local-unlock'
                 ? 'Unlock Local Vault'
                 : 'Create Local Vault'
-              : showDbConfigDrawer
-              ? 'Configure Cloud Database'
               : mode === 'cloud-login'
-              ? 'Cloud Account Sign In'
-              : 'Create Cloud Account'}
+              ? 'Sync Account Sign In'
+              : 'Create Sync Account'}
           </h2>
           <div className="flex items-center justify-center space-x-1.5 mt-1 text-[11px] text-neutral-400">
             <span className="w-1.5 h-1.5 rounded-full bg-[#00FF88] shadow-[0_0_6px_#00FF88]" />
             <span>
               {isLocal
-                ? '100% Offline · Local AES-256-GCM Vault'
-                : 'Zero-Knowledge Encrypted Cloud Sync'}
+                ? '100% Offline · Local XChaCha20-Poly1305 Vault'
+                : 'Zero-Knowledge Encrypted Sync'}
             </span>
           </div>
         </div>
@@ -432,7 +350,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             type="button"
             onClick={() => {
               setMode(mode === 'local-setup' ? 'local-setup' : 'local-unlock');
-              setShowDbConfigDrawer(false);
               setError(null);
             }}
             className="relative flex-1 flex items-center justify-center space-x-1.5 z-10 focus:outline-none cursor-pointer"
@@ -585,7 +502,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         {mode === 'local-setup' && (
           <form onSubmit={handleLocalSetupSubmit} className="w-full space-y-3.5">
             <p className="text-xs text-neutral-400 text-left">
-              Set a master password to encrypt your accounts locally using AES-256-GCM. No cloud account required.
+              Set a master password to encrypt your accounts locally using XChaCha20-Poly1305. No sync account required.
             </p>
 
             <div className="relative">
@@ -691,122 +608,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         {/* ==================== 3. CLOUD SYNC SECTION ==================== */}
         {!isLocal && (
           <div className="w-full space-y-3.5">
-            {/* Database Server Drawer (When open OR when no database is configured yet) */}
-            {(!isCloudConfigured || showDbConfigDrawer) ? (
-              <div className="w-full space-y-3 p-3.5 rounded-2xl bg-white/[0.03] border border-[#00FF88]/20 text-left animate-in fade-in duration-200">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center space-x-2">
-                    <FontAwesomeIcon icon={faDatabase} className="w-3.5 h-3.5 text-[#00FF88]" />
-                    <span className="text-xs font-bold text-white tracking-wide">Cloud Database URL</span>
-                  </div>
-                  {isCloudConfigured && (
-                    <button
-                      type="button"
-                      onClick={() => setShowDbConfigDrawer(false)}
-                      className="text-xs text-neutral-400 hover:text-white flex items-center space-x-1 cursor-pointer"
-                    >
-                      <FontAwesomeIcon icon={faArrowLeft} className="w-3 h-3" />
-                      <span>Back to Login</span>
-                    </button>
-                  )}
-                </div>
-
-                <p className="text-[11px] text-neutral-400 leading-relaxed">
-                  Enter any SQL database URL for encrypted cross-device synchronization (e.g. Supabase, Neon, CockroachDB, or self-hosted).
+            {!syncConfigured && (
+              <div className="w-full p-3 rounded-2xl bg-amber-950/20 border border-amber-500/25 text-left">
+                <p className="text-[11px] text-amber-200 leading-relaxed">
+                  Encrypted sync is not configured in this build. You can keep using the local vault, or see{' '}
+                  <span className="font-mono">docs/SYNC_SETUP.md</span> to connect a sync backend.
                 </p>
-
-                <div className="group flex items-center h-[42px] bg-[#050806] border border-white/10 rounded-xl px-3 focus-within:border-[#00FF88] focus-within:ring-1 focus-within:ring-[#00FF88]/30 transition-all">
-                  <FontAwesomeIcon icon={faPlug} className="w-3.5 h-3.5 text-neutral-500 group-focus-within:text-[#00FF88] mr-2" />
-                  <input
-                    type="text"
-                    value={customDbUrl}
-                    onChange={(e) => setCustomDbUrl(e.target.value)}
-                    placeholder="postgresql://user:password@host:5432/dbname"
-                    className="w-full bg-transparent text-xs text-white placeholder-neutral-600 focus:outline-none font-mono"
-                  />
-                </div>
-
-                {dbTestResult && (
-                  <div
-                    className={`p-2 rounded-xl text-[11px] flex items-center space-x-2 ${
-                      dbTestResult.success
-                        ? 'bg-emerald-950/40 border border-emerald-500/30 text-emerald-300'
-                        : 'bg-red-950/40 border border-red-500/30 text-red-300'
-                    }`}
-                  >
-                    <FontAwesomeIcon
-                      icon={dbTestResult.success ? faCircleCheck : faCircleExclamation}
-                      className="w-3.5 h-3.5 flex-shrink-0"
-                    />
-                    <span className="break-all">{dbTestResult.message}</span>
-                  </div>
-                )}
-
-                <div className="flex items-center space-x-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={handleTestConnection}
-                    disabled={isTestingDb || !customDbUrl.trim()}
-                    className="flex-1 py-2 px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-neutral-200 transition-all cursor-pointer disabled:opacity-40"
-                  >
-                    {isTestingDb ? (
-                      <span className="flex items-center justify-center space-x-1.5">
-                        <FontAwesomeIcon icon={faArrowsRotate} className="w-3 h-3 animate-spin" />
-                        <span>Testing...</span>
-                      </span>
-                    ) : (
-                      <span>Test Connection</span>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleSaveDbConfig}
-                    disabled={isSavingDb || !customDbUrl.trim()}
-                    className="flex-1 py-2 px-3 rounded-xl bg-[#00FF88] hover:bg-[#00E676] text-black text-xs font-bold transition-all shadow-[0_0_15px_rgba(0,255,136,0.2)] cursor-pointer disabled:opacity-40"
-                  >
-                    {isSavingDb ? (
-                      <span className="flex items-center justify-center space-x-1.5">
-                        <FontAwesomeIcon icon={faArrowsRotate} className="w-3 h-3 animate-spin" />
-                        <span>Saving...</span>
-                      </span>
-                    ) : (
-                      <span>Save & Connect</span>
-                    )}
-                  </button>
-                </div>
-
-                {isCloudConfigured && (
-                  <button
-                    type="button"
-                    onClick={handleDisconnectDb}
-                    className="w-full text-center text-[10px] text-red-400 hover:text-red-300 transition-colors pt-1 cursor-pointer"
-                  >
-                    Disconnect Cloud Server (Revert to Offline)
-                  </button>
-                )}
               </div>
-            ) : (
-              /* When DB is already configured: Show Status Header & Switcher */
-              <div className="w-full space-y-3.5">
-                {/* Connected Status Bar */}
-                <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#00FF88]/10 border border-[#00FF88]/20 text-left">
-                  <div className="flex items-center space-x-2 min-w-0">
-                    <span className="w-2 h-2 rounded-full bg-[#00FF88] shadow-[0_0_8px_#00FF88] animate-pulse shrink-0" />
-                    <span className="text-xs font-medium text-white truncate font-mono">
-                      {maskedDbUrl || 'Cloud Database Online'}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowDbConfigDrawer(true)}
-                    className="text-[11px] text-[#00FF88] hover:underline flex items-center space-x-1 shrink-0 ml-2 cursor-pointer font-medium"
-                  >
-                    <FontAwesomeIcon icon={faGear} className="w-3 h-3" />
-                    <span>Change</span>
-                  </button>
-                </div>
+            )}
 
+            <div className="w-full space-y-3.5">
                 {/* Sub-toggle: Sign In vs Create Account */}
                 <div className="w-full flex items-center justify-center space-x-1 bg-white/5 p-1 rounded-xl border border-white/10">
                   <button
@@ -839,16 +650,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </button>
                 </div>
 
+                <p className="text-[10px] text-neutral-500 text-left px-1 leading-relaxed">
+                  Your master password never leaves this device. It derives the vault key and a one-way sync credential.
+                  If this device already has a local vault, use that vault's master password to link it.
+                </p>
+
                 {/* ==================== CLOUD LOGIN ==================== */}
                 {mode === 'cloud-login' && (
                   <form onSubmit={handleCloudLoginSubmit} className="w-full space-y-3">
                     <div className="group flex items-center h-[46px] bg-[#050806] border border-white/10 rounded-xl px-3.5 focus-within:border-[#00FF88] focus-within:ring-2 focus-within:ring-[#00FF88]/20 focus-within:shadow-[0_0_20px_rgba(0,255,136,0.18)] transition-all">
                       <FontAwesomeIcon icon={faUser} className="w-4 h-4 text-neutral-500 group-focus-within:text-[#00FF88] transition-colors shrink-0 mr-2.5" />
                       <input
-                        type="text"
+                        type="email"
                         value={identifier}
                         onChange={(e) => setIdentifier(e.target.value)}
-                        placeholder="Username or Email..."
+                        placeholder="Email address..."
                         autoFocus
                         disabled={lockoutSeconds > 0}
                         className="w-full bg-transparent text-sm text-white placeholder-neutral-500 focus:outline-none tracking-wider disabled:opacity-50"
@@ -906,7 +722,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
                     <button
                       type="submit"
-                      disabled={loading || lockoutSeconds > 0 || !identifier || !loginPassword}
+                      disabled={loading || lockoutSeconds > 0 || !syncConfigured || !identifier || !loginPassword}
                       className="w-full flex items-center justify-center space-x-2 py-3 rounded-xl bg-[#00FF88] text-black font-bold text-xs hover:bg-[#00E676] active:scale-98 transition-all shadow-[0_0_25px_rgba(0,255,136,0.3)] disabled:opacity-40 cursor-pointer"
                     >
                       {loading ? (
@@ -916,7 +732,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         </>
                       ) : (
                         <>
-                          <span>Sign In to Cloud Vault</span>
+                          <span>Sign In & Sync Vault</span>
                           <FontAwesomeIcon icon={faArrowRight} className="w-3.5 h-3.5" />
                         </>
                       )}
@@ -1000,7 +816,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
                     <button
                       type="submit"
-                      disabled={loading || !regUsername || !regEmail || !regPassword || regPassword !== regConfirmPassword}
+                      disabled={loading || !syncConfigured || !regUsername || !regEmail || !regPassword || regPassword !== regConfirmPassword}
                       className="w-full flex items-center justify-center space-x-2 py-3 rounded-xl bg-[#00FF88] text-black font-bold text-xs hover:bg-[#00E676] active:scale-98 transition-all shadow-[0_0_25px_rgba(0,255,136,0.3)] disabled:opacity-40 cursor-pointer"
                     >
                       {loading ? (
@@ -1010,7 +826,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         </>
                       ) : (
                         <>
-                          <span>Create Cloud Account</span>
+                          <span>Create Sync Account</span>
                           <FontAwesomeIcon icon={faArrowRight} className="w-3.5 h-3.5" />
                         </>
                       )}
@@ -1018,7 +834,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </form>
                 )}
               </div>
-            )}
           </div>
         )}
 

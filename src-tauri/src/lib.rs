@@ -1,7 +1,9 @@
+pub mod commands;
 pub mod crypto;
+pub mod models;
 pub mod platform;
 pub mod storage;
-pub mod commands;
+pub mod sync;
 
 use std::sync::{Arc, Mutex};
 use storage::vault::{SafeVaultState, VaultStorage};
@@ -29,14 +31,8 @@ pub fn run() {
             let state: SafeVaultState = Arc::new(Mutex::new(vault));
             app.manage(state);
 
-            let db = Arc::new(storage::db::Database::new(None, Some(app_dir)));
-            let db_clone = db.clone();
-            tauri::async_runtime::spawn(async move {
-                if let Err(e) = db_clone.connect().await {
-                    eprintln!("Initial cloud database connection failed: {}", e);
-                }
-            });
-            app.manage(db);
+            let sync = Arc::new(sync::SyncManager::new(app_dir));
+            app.manage(sync);
 
             // Configure Native System Tray Menu on desktop platforms (Windows, macOS, Linux)
             #[cfg(desktop)]
@@ -103,19 +99,15 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::check_vault_status,
-            commands::get_cloud_config,
-            commands::save_cloud_config,
-            commands::test_cloud_connection,
-            commands::disconnect_cloud_db,
-            commands::register_user,
-            commands::login_user,
+            commands::get_sync_status,
+            commands::sync_register,
+            commands::sync_login,
+            commands::sync_now,
             commands::try_auto_login,
             commands::logout_user,
-            commands::sync_vault_to_database,
-            commands::sync_vault_from_database,
+            commands::unlock_with_windows_hello,
             commands::setup_master_password,
             commands::unlock_vault,
-            commands::unlock_with_windows_hello,
             commands::lock_vault,
             commands::reset_vault,
             commands::get_active_codes,

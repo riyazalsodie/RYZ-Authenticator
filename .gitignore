@@ -43,6 +43,7 @@ pnpm-debug.log*
 emulator_security_check.png
 .env
 .env*.local
+sync_config.json
 
 # Internal Checklists & Scratch Assets
 WINGET_CHECKLIST.md
