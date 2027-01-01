@@ -1,0 +1,4 @@
+{$RYZ_DOMAIN} {
+  encode zstd gzip
+  reverse_proxy sync:8787
+}

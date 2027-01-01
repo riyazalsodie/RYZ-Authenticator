@@ -27,7 +27,7 @@ export const CountdownRing: React.FC<CountdownRingProps> = ({
   }
 
   return (
-    <div className="relative flex items-center justify-center" style={{ width: size, height: size }}>
+    <div className="relative flex items-center justify-center" style={{ width: size, height: size }} aria-hidden="true">
       <svg width={size} height={size} className="transform -rotate-90">
         {/* Background Track */}
         <circle

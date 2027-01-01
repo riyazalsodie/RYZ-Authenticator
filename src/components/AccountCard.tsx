@@ -6,6 +6,9 @@ import {
   faStar,
   faTrash,
   faPen,
+  faGripVertical,
+  faLock,
+  faLockOpen,
 } from '@fortawesome/free-solid-svg-icons';
 import { ActiveAccount } from '../types';
 import { CountdownRing } from './CountdownRing';
@@ -16,9 +19,20 @@ interface AccountCardProps {
   availableGroups?: string[];
   onAssignGroup?: (id: string, group: string | null) => void;
   onToggleFavorite: (id: string) => void;
+  onToggleCopyLock?: (id: string) => void;
   onEdit: (account: ActiveAccount) => void;
-  onDelete: (id: string) => void;
-  onCopy: (code: string) => void;
+  onDelete: (id: string) => void | Promise<void>;
+  onCopy: (code: string, accountId: string) => void;
+  selectionMode?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (id: string) => void;
+  onSelectionPointerDown?: (id: string, clientX: number, clientY: number) => void;
+  forceDeleting?: boolean;
+  onDragPointerDown?: (id: string, event: React.PointerEvent<HTMLButtonElement>) => void;
+  isDragOver?: boolean;
+  dragOverPosition?: 'before' | 'after' | null;
+  isDragging?: boolean;
+  isReordered?: boolean;
 }
 
 interface ShatterParticle {
@@ -33,19 +47,32 @@ interface ShatterParticle {
   color: string;
 }
 
-export const AccountCard: React.FC<AccountCardProps> = ({
+const AccountCardComponent: React.FC<AccountCardProps> = ({
   account,
   availableGroups = [],
   onAssignGroup,
   onToggleFavorite,
+  onToggleCopyLock,
   onEdit,
   onDelete,
   onCopy,
+  selectionMode = false,
+  selected = false,
+  onToggleSelect,
+  onSelectionPointerDown,
+  forceDeleting = false,
+  onDragPointerDown,
+  isDragOver = false,
+  dragOverPosition = null,
+  isDragging = false,
+  isReordered = false,
 }) => {
   const [copyPhase, setCopyPhase] = useState<'idle' | 'in' | 'out'>('idle');
   const [copyKey, setCopyKey] = useState(0);
   const [showGroupMenu, setShowGroupMenu] = useState(false);
+  const groupMenuRef = useRef<HTMLDivElement>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const deleting = isDeleting || forceDeleting;
   const [isHoldingDelete, setIsHoldingDelete] = useState(false);
   const [holdRemainingSec, setHoldRemainingSec] = useState<number>(6);
   const [showHoldHint, setShowHoldHint] = useState(false);
@@ -53,42 +80,67 @@ export const AccountCard: React.FC<AccountCardProps> = ({
   const outTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const deleteHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const deleteCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const holdCountdownIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const holdHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const holdCompletedRef = useRef<boolean>(false);
+
+  // Close the group popover on outside click or Escape.
+  useEffect(() => {
+    if (!showGroupMenu) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (groupMenuRef.current && !groupMenuRef.current.contains(event.target as Node)) {
+        setShowGroupMenu(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setShowGroupMenu(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showGroupMenu]);
 
   useEffect(() => {
     return () => {
       if (outTimerRef.current) clearTimeout(outTimerRef.current);
       if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
       if (deleteHoldTimerRef.current) clearTimeout(deleteHoldTimerRef.current);
+      if (deleteCommitTimerRef.current) clearTimeout(deleteCommitTimerRef.current);
       if (holdCountdownIntervalRef.current) clearInterval(holdCountdownIntervalRef.current);
       if (holdHintTimerRef.current) clearTimeout(holdHintTimerRef.current);
     };
   }, []);
 
-  // Pre-generate 44 Telegram-style shatter particles for when the card is deleted
+  // Pre-generate Telegram-style shatter particles for when the card is deleted
   const shatterParticles = useMemo<ShatterParticle[]>(() => {
-    const colors = ['#00FF88', '#10B981', '#34D399', '#A7F3D0', '#F87171', '#FFFFFF'];
-    return Array.from({ length: 44 }, (_, idx) => {
-      const col = idx % 11;
-      const row = Math.floor(idx / 11);
-      const left = `${6 + col * 8.5 + ((idx * 7) % 5)}%`;
-      const top = `${14 + row * 22 + ((idx * 13) % 9)}%`;
+    const colors = ['#00FF88', '#34D399', '#6EE7B7', '#A7F3D0', '#F87171', '#FFFFFF'];
+    return Array.from({ length: 48 }, (_, idx) => {
+      const col = idx % 12;
+      const row = Math.floor(idx / 12);
+      const left = `${5 + col * 8 + ((idx * 7) % 4)}%`;
+      const top = `${10 + row * 24 + ((idx * 13) % 8)}%`;
       const angle = ((idx * 47) % 360) * (Math.PI / 180);
-      const dist = 28 + ((idx * 19) % 58);
+      const dist = 26 + ((idx * 23) % 68);
       const tx = `${Math.round(Math.cos(angle) * dist)}px`;
-      const ty = `${Math.round(Math.sin(angle) * dist - 18)}px`;
-      const rot = `${((idx * 83) % 320) - 160}deg`;
-      const size = 3 + (idx % 4);
-      const delay = `${(idx % 6) * 0.018}s`;
+      const ty = `${Math.round(Math.sin(angle) * dist - 20)}px`;
+      const rot = `${((idx * 83) % 300) - 150}deg`;
+      const size = 2.5 + (idx % 4) * 1.1;
+      const delay = `${(idx % 8) * 0.008}s`;
       const color = colors[idx % colors.length];
       return { id: idx, left, top, size, tx, ty, rot, delay, color };
     });
   }, []);
 
   const handleCopy = () => {
-    onCopy(account.current_code);
+    if (account.copy_locked) {
+      onCopy('', account.id);
+      return;
+    }
+    onCopy(account.current_code, account.id);
     if (outTimerRef.current) clearTimeout(outTimerRef.current);
     if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
 
@@ -106,13 +158,19 @@ export const AccountCard: React.FC<AccountCardProps> = ({
 
   const DELETE_HOLD_DURATION_MS = 6000;
 
-  const startDeleteHold = (e: React.MouseEvent | React.TouchEvent) => {
+  const startDeleteHold = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.stopPropagation();
-    if (isDeleting) return;
+    if (deleting) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Pointer capture may be unavailable in older WebViews.
+    }
     holdCompletedRef.current = false;
     setIsHoldingDelete(true);
-    setHoldRemainingSec(6);
     setShowHoldHint(false);
+    setHoldRemainingSec(6);
     if (deleteHoldTimerRef.current) clearTimeout(deleteHoldTimerRef.current);
     if (holdCountdownIntervalRef.current) clearInterval(holdCountdownIntervalRef.current);
 
@@ -131,14 +189,27 @@ export const AccountCard: React.FC<AccountCardProps> = ({
       }
       setIsHoldingDelete(false);
       setIsDeleting(true);
-      setTimeout(() => {
-        onDelete(account.id);
-      }, 480);
+      deleteCommitTimerRef.current = setTimeout(async () => {
+        try {
+          await onDelete(account.id);
+        } catch {
+          // Delete failed: restore the card instead of leaving an invisible zombie.
+          setIsDeleting(false);
+          holdCompletedRef.current = false;
+        }
+      }, 1020);
     }, DELETE_HOLD_DURATION_MS);
   };
 
-  const endDeleteHold = (e: React.MouseEvent | React.TouchEvent, showHintOnShortTap = true) => {
+  const endDeleteHold = (e: React.PointerEvent<HTMLButtonElement>, showHintOnShortTap = true) => {
     e.stopPropagation();
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore capture release errors.
+    }
     if (deleteHoldTimerRef.current) {
       clearTimeout(deleteHoldTimerRef.current);
       deleteHoldTimerRef.current = null;
@@ -157,35 +228,54 @@ export const AccountCard: React.FC<AccountCardProps> = ({
     setIsHoldingDelete(false);
   };
 
-  // Format code into 3-3 or 4-4 groups
-  const formattedCode =
-    account.digits === 6
-      ? `${account.current_code.slice(0, 3)} ${account.current_code.slice(3)}`
-      : `${account.current_code.slice(0, 4)} ${account.current_code.slice(4)}`;
+  // Format code into 3-3 or 4-4 groups; Steam shows its 5-char code as-is.
+  const formattedCode = account.is_steam
+    ? account.current_code
+    : account.digits === 6
+    ? `${account.current_code.slice(0, 3)} ${account.current_code.slice(3)}`
+    : `${account.current_code.slice(0, 4)} ${account.current_code.slice(4)}`;
+
+  const cardSurfaceClass = deleting
+    ? 'bg-[#030604] border-white/10'
+    : selectionMode && selected
+    ? 'bg-[#041009] border-[#00FF88]/60 shadow-[0_0_25px_rgba(0,255,136,0.14)]'
+    : copyPhase === 'in'
+    ? 'bg-[#040D07] border-[#00FF88]/40 shadow-[0_0_25px_rgba(0,255,136,0.12)]'
+    : 'bg-[#030604] border-white/10 hover:border-[#00FF88]/30 hover:shadow-[0_0_25px_rgba(0,255,136,0.08)]';
+
+  const handleCardPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!selectionMode || event.pointerType === 'touch' || event.button !== 0) return;
+    if ((event.target as HTMLElement).closest('button')) return;
+    event.preventDefault();
+    onSelectionPointerDown?.(account.id, event.clientX, event.clientY);
+  };
 
   return (
     <div
+      data-account-id={account.id}
+      onPointerDown={handleCardPointerDown}
+      style={{ viewTransitionName: `acct-${account.id}` } as React.CSSProperties}
       className={`group relative flex flex-col sm:flex-row sm:items-center sm:justify-between p-3.5 sm:p-4 rounded-2xl border transition-all duration-200 gap-3 sm:gap-4 ${
-        copyPhase === 'in'
-          ? 'bg-[#040D07] border-[#00FF88]/40 shadow-[0_0_25px_rgba(0,255,136,0.12)]'
-          : 'bg-[#030604] border-white/10 hover:border-[#00FF88]/30 hover:shadow-[0_0_25px_rgba(0,255,136,0.08)]'
-      } ${isDeleting ? 'animate-telegram-vanish overflow-visible' : ''}`}
+        selectionMode ? 'cursor-pointer' : ''
+      } ${isDragging ? 'opacity-45 scale-[0.99]' : ''} ${isDragOver ? `account-drag-over ${dragOverPosition === 'before' ? 'account-drag-over-before' : dragOverPosition === 'after' ? 'account-drag-over-after' : ''}` : ''} ${isReordered ? 'account-reorder-pop' : ''} ${cardSurfaceClass} ${deleting ? 'animate-telegram-vanish overflow-visible' : ''}`}
     >
-      {/* Telegram-Style Shattered Particle Burst Overlay when Deleting */}
-      {isDeleting && (
+      {/* Soft bloom + fragmented particle burst when deleting */}
+      {deleting && (
         <div className="absolute inset-0 pointer-events-none z-50 overflow-visible">
+          <span className="absolute inset-0 rounded-2xl vanish-bloom" />
           {shatterParticles.map((p) => (
             <span
               key={p.id}
-              className="absolute rounded-sm animate-telegram-shard"
+              className="absolute animate-telegram-shard"
               style={
                 {
                   left: p.left,
                   top: p.top,
                   width: `${p.size}px`,
                   height: `${p.size}px`,
+                  borderRadius: p.id % 3 === 0 ? '9999px' : '2px',
                   backgroundColor: p.color,
-                  boxShadow: `0 0 8px ${p.color}`,
+                  boxShadow: `0 0 10px ${p.color}`,
                   animationDelay: p.delay,
                   '--tx': p.tx,
                   '--ty': p.ty,
@@ -200,6 +290,57 @@ export const AccountCard: React.FC<AccountCardProps> = ({
       {/* Top Row on Mobile / Left Side on Desktop: Brand Icon + Account Info + Mobile Action Icons */}
       <div className="flex items-start sm:items-center justify-between sm:justify-start gap-3 min-w-0 flex-1">
         <div className="flex items-center space-x-3 sm:space-x-3.5 min-w-0 flex-1">
+          {!selectionMode && !deleting && onDragPointerDown && (
+            <button
+              type="button"
+              onPointerDown={(event) => {
+                event.stopPropagation();
+                onDragPointerDown(account.id, event);
+              }}
+              title="Drag to reorder"
+              aria-label="Drag to reorder"
+              className="flex h-9 w-6 shrink-0 touch-none cursor-grab active:cursor-grabbing items-center justify-center rounded-lg text-neutral-600 transition-colors hover:bg-[#00FF88]/10 hover:text-[#00FF88] active:bg-[#00FF88]/15"
+            >
+              <FontAwesomeIcon icon={faGripVertical} className="h-4 w-4" />
+            </button>
+          )}
+          {selectionMode && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleSelect?.(account.id);
+              }}
+              aria-label={selected ? `Deselect ${account.issuer || account.label}` : `Select ${account.issuer || account.label}`}
+              aria-pressed={selected}
+              className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-all duration-200 cursor-pointer active:scale-90 ${
+                selected
+                  ? 'checkbox-select-pop bg-[#00FF88] border-[#00FF88] text-black shadow-[0_0_14px_rgba(0,255,136,0.45)]'
+                  : 'bg-[#060A07] border-white/20 text-transparent hover:border-[#00FF88]/60 hover:bg-[#00FF88]/10'
+              }`}
+            >
+              {selected && (
+                <svg
+                  key={`tick-${account.id}`}
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  aria-hidden="true"
+                  className="w-3.5 h-3.5 overflow-visible"
+                >
+                  <path
+                    d="M4.1 10.4L8 14.1L15.8 6"
+                    stroke="currentColor"
+                    strokeWidth="2.7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    pathLength={1}
+                    className="tick-draw"
+                  />
+                </svg>
+              )}
+            </button>
+          )}
+
           {/* Account Brand Icon */}
           <div className="w-10 h-10 rounded-xl bg-[#060A07] border border-[#00FF88]/20 flex items-center justify-center p-2 shadow-inner shadow-[#00FF88]/10 group-hover:scale-105 group-hover:border-[#00FF88]/40 transition-all shrink-0">
             <BrandIcon name={account.issuer || account.label} size={22} className="w-5 h-5" />
@@ -207,7 +348,7 @@ export const AccountCard: React.FC<AccountCardProps> = ({
 
           {/* Account Meta */}
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-1.5 relative">
+            <div ref={groupMenuRef} className="flex flex-wrap items-center gap-1.5 relative">
               <span className="font-bold text-sm text-neutral-100 group-hover:text-white transition-colors truncate max-w-[160px] sm:max-w-[220px]">
                 {account.issuer || 'Unnamed'}
               </span>
@@ -267,48 +408,65 @@ export const AccountCard: React.FC<AccountCardProps> = ({
 
         {/* Mobile-Only Quick Action Buttons (Always visible on mobile touchscreens) */}
         <div className="flex sm:hidden items-center space-x-1 shrink-0">
+          {onToggleCopyLock && (
+            <button
+              type="button"
+              onClick={() => onToggleCopyLock(account.id)}
+              className={`w-8 h-8 rounded-lg flex items-center justify-center border transition-all active:scale-95 ${
+                account.copy_locked
+                  ? 'text-red-300 bg-red-500/15 border-red-400/35'
+                  : 'text-neutral-400 bg-white/[0.03] border-white/[0.06]'
+              }`}
+              title={account.copy_locked ? 'Unlock copying' : 'Lock copying'}
+              aria-label={account.copy_locked ? 'Unlock copying' : 'Lock copying'}
+            >
+              <FontAwesomeIcon icon={account.copy_locked ? faLock : faLockOpen} className="w-3.5 h-3.5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onToggleFavorite(account.id)}
-            className={`w-8 h-8 rounded-lg flex items-center justify-center active:scale-95 transition-colors ${
-              account.is_favorite ? 'text-amber-400 bg-amber-400/10' : 'text-neutral-500 hover:text-neutral-300 bg-white/[0.03]'
+            className={`w-8 h-8 rounded-lg flex items-center justify-center border transition-all active:scale-95 ${
+              account.is_favorite
+                ? 'text-amber-300 bg-amber-400/15 border-amber-400/35 shadow-[0_0_12px_rgba(251,191,36,0.15)]'
+                : 'text-neutral-400 bg-white/[0.03] border-white/[0.06] hover:text-amber-300 hover:bg-amber-400/10 hover:border-amber-400/30'
             }`}
             title="Toggle favorite"
+            aria-label="Toggle favorite"
           >
             <FontAwesomeIcon icon={faStar} className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
             onClick={() => onEdit(account)}
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-neutral-400 hover:text-[#00FF88] bg-white/[0.03] active:scale-95 transition-colors"
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-neutral-400 bg-white/[0.03] border border-white/[0.06] hover:text-[#00FF88] hover:bg-[#00FF88]/10 hover:border-[#00FF88]/35 active:scale-95 transition-all"
             title="Edit account"
+            aria-label="Edit account"
           >
             <FontAwesomeIcon icon={faPen} className="w-3.5 h-3.5" />
           </button>
           <div className="relative">
             {(showHoldHint || isHoldingDelete) && (
-              <span className="absolute -top-7 right-0 whitespace-nowrap px-2 py-0.5 rounded-md bg-red-950/90 border border-red-500/40 text-[9px] font-bold text-red-300 shadow-lg pointer-events-none z-50 animate-fade-in">
+              <span className="absolute -top-7 right-0 whitespace-nowrap px-2.5 py-1 rounded-lg bg-[#0A0506]/95 border border-red-500/35 text-[9px] font-bold text-red-200 shadow-[0_8px_24px_rgba(0,0,0,0.65)] backdrop-blur-md pointer-events-none z-50 animate-fade-in">
                 {isHoldingDelete ? `Hold ${holdRemainingSec}s to delete` : 'Hold 6s to delete'}
               </span>
             )}
             <button
               type="button"
-              onMouseDown={startDeleteHold}
-              onMouseUp={(e) => endDeleteHold(e, true)}
-              onMouseLeave={(e) => endDeleteHold(e, false)}
-              onTouchStart={startDeleteHold}
-              onTouchEnd={(e) => endDeleteHold(e, true)}
-              onTouchCancel={(e) => endDeleteHold(e, false)}
+              onPointerDown={startDeleteHold}
+              onPointerUp={(e) => endDeleteHold(e, true)}
+              onPointerCancel={(e) => endDeleteHold(e, false)}
               onContextMenu={(e) => e.preventDefault()}
-              className={`relative overflow-hidden w-8 h-8 rounded-lg flex items-center justify-center transition-all select-none ${
+              aria-label="Hold to delete account"
+              className={`relative overflow-hidden w-8 h-8 rounded-lg flex items-center justify-center border transition-all select-none ${
                 isHoldingDelete
-                  ? 'text-red-300 bg-red-500/20 scale-110 border border-red-500/50'
-                  : 'text-neutral-400 hover:text-red-400 bg-white/[0.03]'
+                  ? 'text-red-100 bg-red-500/25 border-red-400/60 shadow-[0_0_18px_rgba(239,68,68,0.35)]'
+                  : 'text-red-300/90 bg-red-500/[0.08] border-red-500/20 hover:text-red-100 hover:bg-red-500/15 hover:border-red-400/50 hover:shadow-[0_0_16px_rgba(239,68,68,0.22)] active:scale-95'
               }`}
               title="Hold 6 seconds to delete account"
             >
               {isHoldingDelete && (
-                <span className="absolute inset-x-0 bottom-0 bg-red-500/40 animate-[holdFill_6s_linear_forwards]" style={{ height: '100%' }} />
+                <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-red-500/60 via-red-500/35 to-red-400/15 animate-[holdFill_6s_linear_forwards]" style={{ height: '100%' }} />
               )}
               <FontAwesomeIcon icon={faTrash} className="w-3.5 h-3.5 relative z-10" />
             </button>
@@ -332,7 +490,8 @@ export const AccountCard: React.FC<AccountCardProps> = ({
               ? 'sm:bg-[#00FF88]/15 sm:shadow-[0_0_15px_rgba(0,255,136,0.12)]'
               : 'sm:hover:bg-[#00FF88]/10 active:bg-[#00FF88]/20'
           }`}
-          title="Tap to copy 2FA code"
+          title={account.copy_locked ? "Copying is locked for this account" : "Tap to copy 2FA code"}
+          aria-label={account.copy_locked ? "Copying is locked for this account" : "Copy 2FA code"}
         >
           <span className="code-font text-2xl font-extrabold tracking-[0.2em] text-[#00FF88] transition-colors select-none">
             {formattedCode}
@@ -357,57 +516,80 @@ export const AccountCard: React.FC<AccountCardProps> = ({
           </div>
         </button>
 
-        {/* Countdown Ring Timer */}
-        <CountdownRing
-          remainingSeconds={account.remaining_seconds}
-          period={account.period}
-          size={32}
-        />
+        {/* Countdown Ring Timer (not used by Steam/HOTP codes) */}
+        {account.is_steam || account.is_hotp ? (
+          <span className="rounded-md border border-[#00FF88]/20 bg-[#00FF88]/[0.06] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[#00FF88]">
+            {account.is_steam ? 'Steam' : 'HOTP'}
+          </span>
+        ) : (
+          <CountdownRing
+            remainingSeconds={account.remaining_seconds}
+            period={account.period}
+            size={32}
+          />
+        )}
 
         {/* Desktop Actions Menu */}
         <div className="hidden sm:flex items-center space-x-1 pl-2 border-l border-white/5">
+          {onToggleCopyLock && (
+            <button
+              type="button"
+              onClick={() => onToggleCopyLock(account.id)}
+              className={`p-1.5 rounded-lg border transition-all cursor-pointer ${
+                account.copy_locked
+                  ? 'text-red-300 bg-red-500/15 border-red-400/35'
+                  : 'text-neutral-400 border-transparent hover:text-red-300 hover:bg-red-500/10 hover:border-red-400/25'
+              }`}
+              title={account.copy_locked ? 'Unlock copying' : 'Lock copying'}
+              aria-label={account.copy_locked ? 'Unlock copying' : 'Lock copying'}
+            >
+              <FontAwesomeIcon icon={account.copy_locked ? faLock : faLockOpen} className="w-3.5 h-3.5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onToggleFavorite(account.id)}
-            className={`p-1.5 rounded-lg hover:bg-white/10 transition-colors cursor-pointer ${
-              account.is_favorite ? 'text-amber-400' : 'text-neutral-500 hover:text-neutral-300'
+            className={`p-1.5 rounded-lg border transition-all cursor-pointer ${
+              account.is_favorite
+                ? 'text-amber-300 bg-amber-400/10 border-amber-400/25'
+                : 'text-neutral-400 border-transparent hover:text-amber-300 hover:bg-amber-400/10 hover:border-amber-400/25'
             }`}
             title="Toggle favorite"
+            aria-label="Toggle favorite"
           >
             <FontAwesomeIcon icon={faStar} className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
             onClick={() => onEdit(account)}
-            className="p-1.5 rounded-lg text-neutral-500 hover:text-[#00FF88] hover:bg-[#00FF88]/10 transition-colors opacity-0 group-hover:opacity-100 cursor-pointer"
+            className="p-1.5 rounded-lg text-neutral-400 border border-transparent hover:text-[#00FF88] hover:bg-[#00FF88]/10 hover:border-[#00FF88]/30 transition-all opacity-0 group-hover:opacity-100 cursor-pointer"
             title="Edit account details"
+            aria-label="Edit account details"
           >
             <FontAwesomeIcon icon={faPen} className="w-3.5 h-3.5" />
           </button>
           <div className="relative">
             {(showHoldHint || isHoldingDelete) && (
-              <span className="absolute -top-7 right-0 whitespace-nowrap px-2 py-0.5 rounded-md bg-red-950/90 border border-red-500/40 text-[9px] font-bold text-red-300 shadow-lg pointer-events-none z-50 animate-fade-in">
+              <span className="absolute -top-7 right-0 whitespace-nowrap px-2.5 py-1 rounded-lg bg-[#0A0506]/95 border border-red-500/35 text-[9px] font-bold text-red-200 shadow-[0_8px_24px_rgba(0,0,0,0.65)] backdrop-blur-md pointer-events-none z-50 animate-fade-in">
                 {isHoldingDelete ? `Hold ${holdRemainingSec}s to delete` : 'Hold 6s to delete'}
               </span>
             )}
             <button
               type="button"
-              onMouseDown={startDeleteHold}
-              onMouseUp={(e) => endDeleteHold(e, true)}
-              onMouseLeave={(e) => endDeleteHold(e, false)}
-              onTouchStart={startDeleteHold}
-              onTouchEnd={(e) => endDeleteHold(e, true)}
-              onTouchCancel={(e) => endDeleteHold(e, false)}
+              onPointerDown={startDeleteHold}
+              onPointerUp={(e) => endDeleteHold(e, true)}
+              onPointerCancel={(e) => endDeleteHold(e, false)}
               onContextMenu={(e) => e.preventDefault()}
-              className={`relative overflow-hidden p-1.5 rounded-lg transition-all cursor-pointer select-none ${
+              aria-label="Hold to delete account"
+              className={`relative overflow-hidden p-1.5 rounded-lg border transition-all cursor-pointer select-none ${
                 isHoldingDelete
-                  ? 'text-red-300 bg-red-500/20 scale-110 opacity-100 border border-red-500/50'
-                  : 'text-neutral-500 hover:text-red-400 hover:bg-red-500/10 opacity-0 group-hover:opacity-100'
+                  ? 'text-red-100 bg-red-500/25 opacity-100 border-red-400/60 shadow-[0_0_18px_rgba(239,68,68,0.35)]'
+                  : 'text-red-300/90 bg-red-500/[0.08] border-red-500/20 hover:text-red-100 hover:bg-red-500/15 hover:border-red-400/50 hover:shadow-[0_0_16px_rgba(239,68,68,0.22)] opacity-0 group-hover:opacity-100'
               }`}
               title="Hold 6 seconds to delete account"
             >
               {isHoldingDelete && (
-                <span className="absolute inset-x-0 bottom-0 bg-red-500/40 animate-[holdFill_6s_linear_forwards]" style={{ height: '100%' }} />
+                <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-red-500/60 via-red-500/35 to-red-400/15 animate-[holdFill_6s_linear_forwards]" style={{ height: '100%' }} />
               )}
               <FontAwesomeIcon icon={faTrash} className="w-3.5 h-3.5 relative z-10" />
             </button>
@@ -417,3 +599,5 @@ export const AccountCard: React.FC<AccountCardProps> = ({
     </div>
   );
 };
+
+export const AccountCard = React.memo(AccountCardComponent);

@@ -4,16 +4,15 @@ mod crypto;
 pub use config::SyncConfig;
 pub use crypto::{decrypt_sync_payload, derive_sync_keys, encrypt_sync_payload, SyncKeys};
 
-use crate::crypto::dpapi::{
-    clear_encrypted_config, load_encrypted_config, save_encrypted_config,
-};
+use crate::crypto::dpapi::{clear_encrypted_config, load_encrypted_config, save_encrypted_config};
 use crate::models::UserProfile;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
-use zeroize::Zeroize;
+use tokio::sync::Mutex as AsyncMutex;
+use zeroize::{Zeroize, Zeroizing};
 
 pub const SYNC_CONFLICT: &str = "SYNC_CONFLICT";
 const SESSION_CONFIG: &str = "sync_session";
@@ -57,6 +56,15 @@ pub struct RemoteVault {
     pub version: i64,
 }
 
+/// A signed-in session that has not been committed to the manager yet, so a
+/// failed local-vault validation cannot clobber a previously remembered session.
+pub struct PendingSession(Option<Session>);
+
+struct RefreshFailure {
+    message: String,
+    auth_rejected: bool,
+}
+
 /// Owns the Supabase session and the transport for encrypted vault blobs.
 /// It never receives the master password or the vault encryption key.
 pub struct SyncManager {
@@ -64,6 +72,8 @@ pub struct SyncManager {
     client: reqwest::Client,
     session: Mutex<Option<Session>>,
     last_sync: Mutex<Option<u64>>,
+    last_error: Mutex<Option<String>>,
+    refresh_lock: AsyncMutex<()>,
 }
 
 impl SyncManager {
@@ -84,6 +94,8 @@ impl SyncManager {
             client,
             session: Mutex::new(None),
             last_sync: Mutex::new(None),
+            last_error: Mutex::new(None),
+            refresh_lock: AsyncMutex::new(()),
         }
     }
 
@@ -92,10 +104,7 @@ impl SyncManager {
     }
 
     pub fn is_signed_in(&self) -> bool {
-        self.session
-            .lock()
-            .map(|s| s.is_some())
-            .unwrap_or(false)
+        self.session.lock().map(|s| s.is_some()).unwrap_or(false)
     }
 
     /// Clears the in-memory session without making a network request.
@@ -125,10 +134,20 @@ impl SyncManager {
         }
     }
 
+    pub fn last_error(&self) -> Option<String> {
+        self.last_error.lock().ok().and_then(|v| v.clone())
+    }
+
+    pub fn set_last_error(&self, message: Option<String>) {
+        if let Ok(mut guard) = self.last_error.lock() {
+            *guard = message;
+        }
+    }
+
     fn config(&self) -> Result<SyncConfig, String> {
-        self.config
-            .clone()
-            .ok_or_else(|| "Encrypted sync is not configured in this build. See docs/SYNC_SETUP.md.".to_string())
+        self.config.clone().ok_or_else(|| {
+            "Encrypted sync is not configured in this build. See docs/SYNC_SETUP.md.".to_string()
+        })
     }
 
     pub async fn sign_up(
@@ -136,7 +155,7 @@ impl SyncManager {
         email: &str,
         auth_key: &str,
         username: &str,
-    ) -> Result<AuthOutcome, String> {
+    ) -> Result<(AuthOutcome, PendingSession), String> {
         let config = self.config()?;
         let response = self
             .client
@@ -163,19 +182,29 @@ impl SyncManager {
         let session = session_from_auth(&value, profile.clone());
 
         let signed_in = session.is_some();
-        if let Some(session) = session {
+
+        Ok((
+            AuthOutcome {
+                profile,
+                needs_email_confirmation: !signed_in,
+            },
+            PendingSession(session),
+        ))
+    }
+
+    pub fn commit_pending_session(&self, pending: PendingSession) {
+        if let Some(session) = pending.0 {
             if let Ok(mut guard) = self.session.lock() {
                 *guard = Some(session);
             }
         }
-
-        Ok(AuthOutcome {
-            profile,
-            needs_email_confirmation: !signed_in,
-        })
     }
 
-    pub async fn sign_in(&self, email: &str, auth_key: &str) -> Result<AuthOutcome, String> {
+    pub async fn sign_in(
+        &self,
+        email: &str,
+        auth_key: &str,
+    ) -> Result<(AuthOutcome, PendingSession), String> {
         let config = self.config()?;
         let response = self
             .client
@@ -201,14 +230,13 @@ impl SyncManager {
         let session = session_from_auth(&value, profile.clone())
             .ok_or_else(|| "Sync server did not return a session.".to_string())?;
 
-        if let Ok(mut guard) = self.session.lock() {
-            *guard = Some(session);
-        }
-
-        Ok(AuthOutcome {
-            profile,
-            needs_email_confirmation: false,
-        })
+        Ok((
+            AuthOutcome {
+                profile,
+                needs_email_confirmation: false,
+            },
+            PendingSession(Some(session)),
+        ))
     }
 
     /// Restores a remembered session using the stored refresh token.
@@ -216,6 +244,7 @@ impl SyncManager {
         let Some(raw) = load_encrypted_config(SESSION_CONFIG) else {
             return Ok(None);
         };
+        let raw = Zeroizing::new(raw);
         let stored: StoredSession = match serde_json::from_slice(&raw) {
             Ok(s) => s,
             Err(_) => {
@@ -242,9 +271,15 @@ impl SyncManager {
                 let _ = self.persist_stored(&session);
                 Ok(Some(profile))
             }
-            Err(_) => {
-                self.clear_persisted_session();
-                Ok(None)
+            Err(failure) => {
+                if failure.auth_rejected {
+                    // Only a definitive auth rejection invalidates the stored token.
+                    self.clear_persisted_session();
+                    Ok(None)
+                } else {
+                    // Network/transient failure: keep the remembered session for next launch.
+                    Err(failure.message)
+                }
             }
         }
     }
@@ -273,8 +308,67 @@ impl SyncManager {
         if let Ok(mut guard) = self.last_sync.lock() {
             *guard = None;
         }
+        self.set_last_error(None);
         self.clear_persisted_session();
         Ok(())
+    }
+
+    /// Updates the sync account password (derived auth key) using the current session.
+    pub async fn change_password(&self, new_auth_key: &str) -> Result<(), String> {
+        let config = self.config()?;
+        let (token, _profile) = self.ensure_access_token().await?;
+        let response = self
+            .client
+            .put(format!("{}/auth/v1/user", config.url))
+            .header("apikey", &config.anon_key)
+            .bearer_auth(&token)
+            .json(&json!({ "password": new_auth_key }))
+            .send()
+            .await
+            .map_err(network_error)?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(());
+        }
+        let body = response.text().await.unwrap_or_default();
+        Err(map_supabase_error(&body, status))
+    }
+
+    /// Deletes the user's encrypted vault row and, when the backend supports it,
+    /// the authentication account itself.
+    pub async fn delete_account(&self) -> Result<(bool, bool), String> {
+        let config = self.config()?;
+        let (token, profile) = self.ensure_access_token().await?;
+
+        let response = self
+            .client
+            .delete(format!(
+                "{}/rest/v1/vaults?user_id=eq.{}",
+                config.url, profile.id
+            ))
+            .header("apikey", &config.anon_key)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .map_err(network_error)?;
+        if !response.status().is_success() {
+            let status = response.status();
+            let body = response.text().await.unwrap_or_default();
+            return Err(map_supabase_error(&body, status));
+        }
+
+        let account_deleted = match self
+            .client
+            .delete(format!("{}/auth/v1/user", config.url))
+            .header("apikey", &config.anon_key)
+            .bearer_auth(&token)
+            .send()
+            .await
+        {
+            Ok(resp) => resp.status().is_success(),
+            Err(_) => false,
+        };
+        Ok((true, account_deleted))
     }
 
     pub fn persist_session(&self, remember: bool) -> Result<(), String> {
@@ -302,12 +396,28 @@ impl SyncManager {
             username: session.profile.username.clone(),
             refresh_token: session.refresh_token.clone(),
         };
-        let bytes = serde_json::to_vec(&stored)
-            .map_err(|e| format!("Failed to serialize sync session: {}", e))?;
+        let bytes = Zeroizing::new(
+            serde_json::to_vec(&stored)
+                .map_err(|e| format!("Failed to serialize sync session: {}", e))?,
+        );
         save_encrypted_config(SESSION_CONFIG, &bytes)
     }
 
     async fn ensure_access_token(&self) -> Result<(String, UserProfile), String> {
+        let initial = self
+            .session
+            .lock()
+            .map_err(|_| "Sync session lock poisoned".to_string())?
+            .clone()
+            .ok_or_else(|| "Sign in to enable encrypted sync.".to_string())?;
+
+        if initial.expires_at > now_secs() + 30 {
+            return Ok((initial.access_token.clone(), initial.profile.clone()));
+        }
+
+        // Serialize rotations: refresh tokens are single-use, so concurrent
+        // callers must not both spend the same token.
+        let _refresh_guard = self.refresh_lock.lock().await;
         let current = self
             .session
             .lock()
@@ -321,7 +431,8 @@ impl SyncManager {
 
         let refreshed = self
             .refresh_session(&current.refresh_token, Some(current.profile.clone()))
-            .await?;
+            .await
+            .map_err(|failure| failure.message)?;
         let token = refreshed.access_token.clone();
         let profile = refreshed.profile.clone();
         if let Ok(mut guard) = self.session.lock() {
@@ -337,8 +448,11 @@ impl SyncManager {
         &self,
         refresh_token: &str,
         fallback: Option<UserProfile>,
-    ) -> Result<Session, String> {
-        let config = self.config()?;
+    ) -> Result<Session, RefreshFailure> {
+        let config = self.config().map_err(|message| RefreshFailure {
+            message,
+            auth_rejected: false,
+        })?;
         let response = self
             .client
             .post(format!(
@@ -349,29 +463,46 @@ impl SyncManager {
             .json(&json!({ "refresh_token": refresh_token }))
             .send()
             .await
-            .map_err(network_error)?;
+            .map_err(|e| RefreshFailure {
+                message: network_error(e),
+                auth_rejected: false,
+            })?;
 
         let status = response.status();
         let body = response.text().await.unwrap_or_default();
         if !status.is_success() {
-            return Err(map_supabase_error(&body, status));
+            let auth_rejected = matches!(status.as_u16(), 400 | 401 | 403);
+            return Err(RefreshFailure {
+                message: map_supabase_error(&body, status),
+                auth_rejected,
+            });
         }
 
-        let value: Value = serde_json::from_str(&body)
-            .map_err(|e| format!("Unexpected sync server response: {}", e))?;
+        let value: Value = serde_json::from_str(&body).map_err(|e| RefreshFailure {
+            message: format!("Unexpected sync server response: {}", e),
+            auth_rejected: false,
+        })?;
 
         let profile = match fallback {
             Some(profile) if value.get("user").is_none() => profile,
-            Some(profile) => profile_from_auth(
-                &value,
-                &profile.email,
-                Some(profile.username.as_str()),
-            )?,
-            None => profile_from_auth(&value, "", None)?,
+            Some(profile) => {
+                profile_from_auth(&value, &profile.email, Some(profile.username.as_str())).map_err(
+                    |message| RefreshFailure {
+                        message,
+                        auth_rejected: false,
+                    },
+                )?
+            }
+            None => profile_from_auth(&value, "", None).map_err(|message| RefreshFailure {
+                message,
+                auth_rejected: false,
+            })?,
         };
 
-        session_from_auth(&value, profile)
-            .ok_or_else(|| "Sync server did not return a refreshed session.".to_string())
+        session_from_auth(&value, profile).ok_or_else(|| RefreshFailure {
+            message: "Sync server did not return a refreshed session.".to_string(),
+            auth_rejected: false,
+        })
     }
 
     pub async fn fetch_vault(&self) -> Result<Option<RemoteVault>, String> {
@@ -397,8 +528,8 @@ impl SyncManager {
             return Err(map_supabase_error(&body, status));
         }
 
-        let rows: Vec<Value> = serde_json::from_str(&body)
-            .map_err(|e| format!("Unexpected vault response: {}", e))?;
+        let rows: Vec<Value> =
+            serde_json::from_str(&body).map_err(|e| format!("Unexpected vault response: {}", e))?;
         let Some(row) = rows.first() else {
             return Ok(None);
         };
@@ -558,7 +689,7 @@ fn network_error(error: reqwest::Error) -> String {
     if error.is_timeout() {
         "The sync server timed out. Check your connection and try again.".to_string()
     } else if error.is_connect() {
-        "Could not reach the sync server. Check your connection.".to_string()
+        "Could not reach the sync server. Check your connection or make sure the sync service is running.".to_string()
     } else {
         format!("Sync network error: {}", error)
     }

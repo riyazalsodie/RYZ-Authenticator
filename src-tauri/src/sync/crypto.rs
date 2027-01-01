@@ -92,8 +92,9 @@ pub fn decrypt_sync_payload(
     let envelope = BASE64URL_NOPAD
         .decode(blob.trim().as_bytes())
         .map_err(|e| format!("Invalid sync payload encoding: {}", e))?;
-    let plaintext = decrypt_envelope(vault_key, &envelope)
-        .map_err(|_| "This sync vault could not be decrypted with the current master password.".to_string())?;
+    let plaintext = decrypt_envelope(vault_key, &envelope).map_err(|_| {
+        "This sync vault could not be decrypted with the current master password.".to_string()
+    })?;
     let payload: SyncPayload = serde_json::from_slice(&plaintext.0)
         .map_err(|e| format!("Invalid sync payload format: {}", e))?;
     if payload.version != 1 {
@@ -121,11 +122,17 @@ mod tests {
             period: 30,
             counter: 0,
             is_hotp: false,
+            is_steam: false,
             is_favorite: false,
             group_id: None,
             created_at: 1,
             updated_at: 1,
             deleted_at: None,
+            hlc_ms: 0,
+            hlc_counter: 0,
+            hlc_node: String::new(),
+            sort_order: None,
+            copy_locked: false,
         }
     }
 

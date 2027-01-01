@@ -1,11 +1,12 @@
 use serde::Deserialize;
 use std::path::Path;
 
-/// Official RYZ Sync project. The publishable key is safe to ship in a client;
-/// Row Level Security is the security boundary. Never replace this with a
-/// `service_role` or `sb_secret_` key.
-const OFFICIAL_SYNC_URL: &str = "https://jlcusozjtnyfhzmsxfxs.supabase.co";
-const OFFICIAL_SYNC_ANON_KEY: &str = "sb_publishable_HTcdfNiC5XebegjcrYMPcg_XTP-iCg2";
+/// Default sync endpoint. The previous hosted Supabase project no longer resolves,
+/// so builds default to the local Supabase-compatible sync service bundled with
+/// the RYZ repository. Hosted builds should set RYZ_SYNC_URL and RYZ_SYNC_ANON_KEY
+/// at compile time or provide sync_config.json on the device.
+const DEFAULT_SYNC_URL: &str = "http://127.0.0.1:8787";
+const DEFAULT_SYNC_ANON_KEY: &str = "sb_publishable_HTcdfNiC5XebegjcrYMPcg_XTP-iCg2";
 
 /// Connection details for the RYZ Sync backend (Supabase Auth + PostgREST).
 ///
@@ -47,9 +48,19 @@ impl SyncConfig {
             }
         }
 
-        let built_url = option_env!("RYZ_SYNC_URL").unwrap_or(OFFICIAL_SYNC_URL);
-        let built_key = option_env!("RYZ_SYNC_ANON_KEY").unwrap_or(OFFICIAL_SYNC_ANON_KEY);
+        let built_url = option_env!("RYZ_SYNC_URL").unwrap_or(DEFAULT_SYNC_URL);
+        let built_key = option_env!("RYZ_SYNC_ANON_KEY").unwrap_or(DEFAULT_SYNC_ANON_KEY);
         Self::build(built_url.to_string(), built_key.to_string())
+    }
+
+    fn is_loopback_host(parsed: &url::Url) -> bool {
+        if parsed.username() != "" || parsed.password().is_some() {
+            return false;
+        }
+        matches!(
+            parsed.host_str(),
+            Some("127.0.0.1") | Some("localhost") | Some("[::1]") | Some("::1")
+        )
     }
 
     fn build(url: String, anon_key: String) -> Option<Self> {
@@ -58,8 +69,23 @@ impl SyncConfig {
         if url.is_empty() || anon_key.is_empty() {
             return None;
         }
-        if !url.starts_with("https://") && !url.starts_with("http://") {
-            eprintln!("RYZ sync configuration ignored: URL must start with https:// or http://");
+        let parsed = match url::Url::parse(&url) {
+            Ok(parsed) => parsed,
+            Err(_) => {
+                eprintln!("RYZ sync configuration ignored: the sync URL is not a valid URL.");
+                return None;
+            }
+        };
+        if parsed.host_str().is_none() {
+            eprintln!("RYZ sync configuration ignored: the sync URL has no host.");
+            return None;
+        }
+        let is_https = parsed.scheme() == "https";
+        let is_loopback_http = parsed.scheme() == "http" && Self::is_loopback_host(&parsed);
+        if !is_https && !is_loopback_http {
+            eprintln!(
+                "RYZ sync configuration ignored: use https:// for remote sync servers (http:// is only allowed for localhost)."
+            );
             return None;
         }
         // A service-role key bypasses Row Level Security. It must never ship in a client.

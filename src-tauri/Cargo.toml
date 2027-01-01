@@ -5,10 +5,10 @@ description = "Fast, Open-Source, Zero-Knowledge 2FA & TOTP Authenticator for Wi
 authors = ["R ! Y 4 Z"]
 license = "MIT"
 repository = "https://github.com/riyazalsodie/RYZ-Authenticator"
-homepage = "https://github.com/riyazalsodie/RYZ-Authenticator"
 keywords = ["2fa", "totp", "authenticator", "tauri", "cryptography"]
-categories = ["cryptography", "authentication", "gui", "command-line-utilities"]
+categories = ["cryptography", "authentication", "gui"]
 edition = "2021"
+rust-version = "1.80"
 
 [lib]
 name = "ryz_auth_lib"
@@ -21,12 +21,11 @@ tauri-build = { version = "2.0.0", features = [] }
 tauri = { version = "2.0.0", features = ["tray-icon"] }
 tauri-plugin-clipboard-manager = "2.0.0"
 tauri-plugin-dialog = "2.0.0"
-tauri-plugin-fs = "2.0.0"
-tauri-plugin-notification = "2.0.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-tokio = { version = "1.0", features = ["full"] }
+tokio = { version = "1.0", features = ["sync", "rt"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+url = "2"
 
 
 # Cryptographic and Security Primitives
@@ -42,18 +41,18 @@ data-encoding = "2.5"
 rand = "0.8"
 uuid = { version = "1.7", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
-window-vibrancy = "0.8.1"
+
+[target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))'.dependencies]
+tauri-plugin-updater = "2"
 
 # Windows Specific Integrations
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_Security_Cryptography",
-    "Win32_System_Memory",
     "Win32_System_Registry",
-    "Win32_Graphics_Dwm",
-    "Win32_UI_WindowsAndMessaging",
     "Security_Credentials",
+    "Security_Credentials_UI",
 ] }
 
 

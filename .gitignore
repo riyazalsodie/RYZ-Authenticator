@@ -51,3 +51,7 @@ docs/raw_recordings/
 *.cfg
 *.cache
 docs/configs/
+
+# Signing secrets
+packaging/updater/*.key
+packaging/windows/*.pfx

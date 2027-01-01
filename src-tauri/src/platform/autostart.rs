@@ -18,14 +18,7 @@ pub fn is_autostart_enabled() -> bool {
         let mut hkey: HKEY = HKEY::default();
         if RegOpenKeyExW(HKEY_CURRENT_USER, RUN_SUBKEY, 0, KEY_READ, &mut hkey).is_ok() {
             let mut data_len = 0u32;
-            let result = RegQueryValueExW(
-                hkey,
-                APP_NAME,
-                None,
-                None,
-                None,
-                Some(&mut data_len),
-            );
+            let result = RegQueryValueExW(hkey, APP_NAME, None, None, None, Some(&mut data_len));
             let _ = RegCloseKey(hkey);
             result.is_ok() && data_len > 0
         } else {
@@ -41,6 +34,15 @@ pub fn set_autostart(_enable: bool) -> Result<(), String> {
     #[cfg(windows)]
     unsafe {
         let enable = _enable;
+        // Resolve the executable before opening the registry key so an early error
+        // cannot leak the handle.
+        let quoted_exe = if enable {
+            let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            Some(format!("\"{}\"", current_exe.to_string_lossy()))
+        } else {
+            None
+        };
+
         let mut hkey: HKEY = HKEY::default();
         let open_res = RegOpenKeyExW(
             HKEY_CURRENT_USER,
@@ -53,9 +55,7 @@ pub fn set_autostart(_enable: bool) -> Result<(), String> {
             return Err("Failed to open Windows Run registry key".to_string());
         }
 
-        let res = if enable {
-            let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            let exe_str = current_exe.to_string_lossy();
+        let res = if let Some(exe_str) = quoted_exe {
             let mut wide_val: Vec<u16> = exe_str.encode_utf16().collect();
             wide_val.push(0); // Null terminator
 
@@ -82,5 +82,8 @@ pub fn set_autostart(_enable: bool) -> Result<(), String> {
     }
 
     #[cfg(not(windows))]
-    Ok(())
+    {
+        let _ = _enable;
+        Err("Autostart is only implemented on Windows.".to_string())
+    }
 }

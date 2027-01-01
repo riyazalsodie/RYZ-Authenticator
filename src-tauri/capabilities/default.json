@@ -12,9 +12,6 @@
     "core:window:allow-close",
     "core:window:allow-start-dragging",
     "core:window:allow-is-maximized",
-    "clipboard-manager:default",
-    "dialog:default",
-    "notification:default",
-    "fs:default"
+    "clipboard-manager:default"
   ]
 }

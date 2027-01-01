@@ -1,15 +1,14 @@
 use crate::crypto::dpapi::{clear_remembered_session, load_remembered_session};
 use crate::models::{
-    SyncAuthResult, SyncStatusResponse, UserProfile, VaultStatusResponse,
+    DeleteAccountOutcome, SyncAuthResult, SyncStatusResponse, UserProfile, VaultStatusResponse,
 };
-use crate::storage::vault::{
-    accounts_equal, merge_account_vectors, SafeVaultState, VaultStorage,
-};
+use crate::storage::vault::{accounts_equal, merge_account_vectors, SafeVaultState, VaultStorage};
 use crate::sync::{
     decrypt_sync_payload, derive_sync_keys, encrypt_sync_payload, SyncManager, SYNC_CONFLICT,
 };
 use std::sync::Arc;
 use tauri::State;
+use zeroize::Zeroizing;
 
 pub type SafeSyncState = Arc<SyncManager>;
 
@@ -28,12 +27,22 @@ fn prepare_local_vault(
     profile: &UserProfile,
 ) -> Result<(), String> {
     if vault.vault_exists() {
-        vault.unlock_with_password(password).map_err(|e| {
+        // Fast path: if this vault already uses the sync email salt, reuse the
+        // key just derived from the master password instead of running Argon2id twice.
+        let unlocked_with_sync_key = vault.try_unlock_with_sync_key(salt, key).map_err(|e| {
             format!(
-                "{} This device already has a local vault. Use its master password to link sync, or reset it first.",
-                e
+                "Could not unlock the existing local vault ({}). Use the local vault's master password to sign in to sync, or reset the local vault first.",
+                e.trim_end_matches('.')
             )
         })?;
+        if !unlocked_with_sync_key {
+            vault.unlock_with_password(password).map_err(|e| {
+                format!(
+                    "Could not unlock the existing local vault ({}). Use the local vault's master password to sign in to sync, or reset the local vault first.",
+                    e.trim_end_matches('.')
+                )
+            })?;
+        }
 
         if let Some(existing) = vault.header.as_ref().and_then(|h| h.user.as_ref()) {
             if !existing.id.is_empty() && existing.id != profile.id {
@@ -54,7 +63,7 @@ fn prepare_local_vault(
         }
     } else {
         vault.current_user = Some(profile.clone());
-        vault.initialize_new_vault_with_salt(password, Some(salt.to_vec()))?;
+        vault.initialize_new_vault_with_key(salt.to_vec(), key)?;
     }
 
     if let Some(header) = vault.header.as_mut() {
@@ -65,48 +74,70 @@ fn prepare_local_vault(
     vault.save_to_disk()
 }
 
-/// Validates and re-keys the local vault before a Supabase account is created.
-/// This prevents an orphan cloud account if the local master password is wrong.
-fn prepare_local_vault_for_registration(
+/// Validates the local vault before a Supabase account is created, without
+/// mutating/rekeying it. Any rekey happens only after sign-up succeeds.
+fn validate_local_vault_for_registration(
     vault: &mut VaultStorage,
     password: &str,
     salt: &[u8; 32],
     key: &[u8; 32],
 ) -> Result<(), String> {
-    if vault.vault_exists() {
-        vault.unlock_with_password(password).map_err(|e| {
-            format!(
-                "{} This device already has a local vault. Use its master password, or reset it first.",
-                e
-            )
-        })?;
-
-        if let Some(existing) = vault.header.as_ref().and_then(|h| h.user.as_ref()) {
-            if !existing.id.is_empty() {
-                return Err(
-                    "This device is already linked to a sync account. Sign in instead, or reset the local vault first."
-                        .to_string(),
-                );
-            }
+    if !vault.vault_exists() {
+        return Ok(());
+    }
+    if let Some(existing) = vault
+        .current_user
+        .as_ref()
+        .or_else(|| vault.header.as_ref().and_then(|h| h.user.as_ref()))
+    {
+        if !existing.id.is_empty() {
+            return Err(
+                "This device is already linked to a sync account. Sign in instead, or reset the local vault first."
+                    .to_string(),
+            );
         }
-
-        let needs_rekey = vault
-            .header
-            .as_ref()
-            .map(|h| h.salt.as_slice() != salt.as_slice() || vault.master_key.as_ref() != Some(key))
-            .unwrap_or(true);
-        if needs_rekey {
-            vault.rekey_to(salt, key)?;
-        }
-    } else {
-        vault.initialize_new_vault_with_salt(password, Some(salt.to_vec()))?;
     }
 
-    vault.is_unlocked = true;
-    vault.save_to_disk()
+    let unlocked_with_sync_key = vault.try_unlock_with_sync_key(salt, key).map_err(|e| {
+        format!(
+            "Could not unlock the existing local vault ({}). Use the local vault's master password to create a sync account, or reset the local vault first.",
+            e.trim_end_matches('.')
+        )
+    })?;
+    if !unlocked_with_sync_key {
+        vault.unlock_with_password(password).map_err(|e| {
+            format!(
+                "Could not unlock the existing local vault ({}). Use the local vault's master password to create a sync account, or reset the local vault first.",
+                e.trim_end_matches('.')
+            )
+        })?;
+    }
+
+    if let Some(existing) = vault.header.as_ref().and_then(|h| h.user.as_ref()) {
+        if !existing.id.is_empty() {
+            return Err(
+                "This device is already linked to a sync account. Sign in instead, or reset the local vault first."
+                    .to_string(),
+            );
+        }
+    }
+    Ok(())
 }
 
 async fn reconcile_vault(
+    sync: &SyncManager,
+    state: &State<'_, SafeVaultState>,
+    vault_key: &[u8; 32],
+) -> Result<(), String> {
+    let result = reconcile_vault_inner(sync, state, vault_key).await;
+    match &result {
+        Ok(()) => sync.set_last_error(None),
+        Err(error) => sync.set_last_error(Some(error.clone())),
+    }
+    result
+}
+
+async fn reconcile_vault_inner(
     sync: &SyncManager,
     state: &State<'_, SafeVaultState>,
     vault_key: &[u8; 32],
@@ -205,6 +236,7 @@ pub async fn get_sync_status(
         user_id: profile.as_ref().map(|p| p.id.clone()),
         last_sync: sync.last_sync(),
         is_unlocked,
+        last_error: sync.last_error(),
     })
 }
 
@@ -237,34 +269,23 @@ pub async fn sync_register(
         );
     }
 
-    let keys = derive_sync_keys(&email, &password)?;
+    let keys = {
+        let email_key = email.clone();
+        let password_key = password.clone();
+        tokio::task::spawn_blocking(move || derive_sync_keys(&email_key, &password_key))
+            .await
+            .map_err(|e| e.to_string())??
+    };
 
-    // Validate the local vault before creating the cloud account, so a wrong
-    // local password cannot leave an orphan Supabase user behind.
+    // Validate the local vault before creating the cloud account, without
+    // mutating it: a failed sign-up must not rekey the local vault.
     {
         let mut vault = state.lock().map_err(|e| e.to_string())?;
-        prepare_local_vault_for_registration(
-            &mut vault,
-            &password,
-            &keys.salt,
-            &keys.vault_key,
-        )?;
+        validate_local_vault_for_registration(&mut vault, &password, &keys.salt, &keys.vault_key)?;
     }
 
-    let outcome = sync
-        .sign_up(&email, &keys.auth_key, &username)
-        .await?;
+    let (outcome, pending) = sync.sign_up(&email, &keys.auth_key, &username).await?;
     let profile = outcome.profile.clone();
-
-    {
-        let mut vault = state.lock().map_err(|e| e.to_string())?;
-        if let Some(header) = vault.header.as_mut() {
-            header.user = Some(profile.clone());
-        }
-        vault.current_user = Some(profile.clone());
-        vault.is_unlocked = true;
-        vault.save_to_disk()?;
-    }
 
     if outcome.needs_email_confirmation {
         sync.clear_session();
@@ -276,10 +297,19 @@ pub async fn sync_register(
         });
     }
 
-    // Sync users auto-unlock through DPAPI + a refresh token, so the master
-    // password no longer needs to be stored in the legacy remembered-session file.
+    // Sign-up succeeded: create/rekey/link the local vault now.
+    {
+        let mut vault = state.lock().map_err(|e| e.to_string())?;
+        prepare_local_vault(&mut vault, &password, &keys.salt, &keys.vault_key, &profile)?;
+    }
+    sync.commit_pending_session(pending);
+
+    // Sync users auto-unlock through the OS credential store + a refresh token,
+    // so the master password no longer needs to be stored in the legacy session file.
     clear_remembered_session();
-    sync.persist_session(remember_me.unwrap_or(false))?;
+    if let Err(error) = sync.persist_session(remember_me.unwrap_or(false)) {
+        eprintln!("Sync session persistence unavailable: {}", error);
+    }
     if let Err(error) = reconcile_vault(&sync, &state, &keys.vault_key).await {
         // The account and local vault are already linked. Enter the app and let
         // background sync retry instead of trapping the user in a partial state.
@@ -311,28 +341,31 @@ pub async fn sync_login(
         );
     }
 
-    let keys = derive_sync_keys(&email, &password)?;
-    let outcome = sync.sign_in(&email, &keys.auth_key).await?;
+    let keys = {
+        let email_key = email.clone();
+        let password_key = password.clone();
+        tokio::task::spawn_blocking(move || derive_sync_keys(&email_key, &password_key))
+            .await
+            .map_err(|e| e.to_string())??
+    };
+    let (outcome, pending) = sync.sign_in(&email, &keys.auth_key).await?;
     let profile = outcome.profile.clone();
 
     let prepared = {
         let mut vault = state.lock().map_err(|e| e.to_string())?;
-        prepare_local_vault(
-            &mut vault,
-            &password,
-            &keys.salt,
-            &keys.vault_key,
-            &profile,
-        )
+        prepare_local_vault(&mut vault, &password, &keys.salt, &keys.vault_key, &profile)
     };
     if let Err(error) = prepared {
-        sync.clear_session();
-        sync.clear_persisted_session();
+        // The pending session was never committed, so any previously remembered
+        // sync session on this device stays intact.
         return Err(error);
     }
+    sync.commit_pending_session(pending);
 
     clear_remembered_session();
-    sync.persist_session(remember_me.unwrap_or(false))?;
+    if let Err(error) = sync.persist_session(remember_me.unwrap_or(false)) {
+        eprintln!("Sync session persistence unavailable: {}", error);
+    }
     if let Err(error) = reconcile_vault(&sync, &state, &keys.vault_key).await {
         eprintln!("Initial sync after login failed: {}", error);
     }
@@ -368,7 +401,7 @@ pub async fn sync_now(
     if !is_unlocked {
         return Err("Unlock your vault before syncing.".to_string());
     }
-    let vault_key = vault_key.ok_or_else(|| "Vault is locked.".to_string())?;
+    let vault_key = Zeroizing::new(vault_key.ok_or_else(|| "Vault is locked.".to_string())?);
 
     {
         let mut vault = state.lock().map_err(|e| e.to_string())?;
@@ -437,11 +470,13 @@ pub async fn try_auto_login(
 
             match outcome {
                 Some(true) => {
-                    let vault_key = state
-                        .lock()
-                        .map_err(|e| e.to_string())?
-                        .master_key
-                        .ok_or_else(|| "Vault is locked.".to_string())?;
+                    let vault_key = Zeroizing::new(
+                        state
+                            .lock()
+                            .map_err(|e| e.to_string())?
+                            .master_key
+                            .ok_or_else(|| "Vault is locked.".to_string())?,
+                    );
                     if let Err(error) = reconcile_vault(&sync, &state, &vault_key).await {
                         eprintln!("Auto-sync after auto-unlock failed: {}", error);
                     }
@@ -459,7 +494,9 @@ pub async fn try_auto_login(
         }
     }
 
-    // Legacy local-only remember-me fallback.
+    // Legacy local-only remember-me fallback. On Android this is gated behind an
+    // explicit BiometricPrompt in `unlock_with_android_biometric`.
+    #[cfg(not(target_os = "android"))]
     if let Ok(Some(session)) = load_remembered_session() {
         let mut vault = state.lock().map_err(|e| e.to_string())?;
         if vault.vault_exists() && vault.unlock_with_password(&session.password).is_ok() {
@@ -470,21 +507,73 @@ pub async fn try_auto_login(
     Ok(None)
 }
 
+/// True when Android has a stored vault unlock secret and a usable biometric prompt.
+#[tauri::command]
+pub fn android_biometric_available() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        crate::secure_store::has_secret("local_vault") && crate::secure_store::biometric_available()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        false
+    }
+}
+
+/// Android Keystore + BiometricPrompt quick unlock.
+#[tauri::command]
+pub async fn unlock_with_android_biometric(state: State<'_, SafeVaultState>) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        let state_arc = state.inner().clone();
+        tokio::task::spawn_blocking(move || {
+            if !crate::secure_store::has_secret("local_vault") {
+                return Err("No saved unlock secret. Unlock with your master password and enable Remember me first.".to_string());
+            }
+            crate::secure_store::authenticate(
+                "Unlock RYZ Auth",
+                "Confirm biometrics to release your encrypted vault key",
+            )?;
+            let session = crate::crypto::dpapi::load_remembered_session()?
+                .ok_or_else(|| "No saved unlock secret found.".to_string())?;
+            let mut vault = state_arc.lock().map_err(|e| e.to_string())?;
+            vault.unlock_with_password(&session.password)?;
+            Ok::<(), String>(())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = state;
+        Err("Biometric unlock is only available on Android.".to_string())
+    }
+}
+
 #[tauri::command]
 pub async fn unlock_with_windows_hello(
     state: State<'_, SafeVaultState>,
     sync: State<'_, SafeSyncState>,
 ) -> Result<(), String> {
+    // Require a real OS user-consent prompt before unwrapping the DPAPI key.
+    crate::platform::hello::verify_windows_hello("Unlock your RYZ Auth vault")?;
+
     let (profile, vault_key) = {
         let mut vault = state.lock().map_err(|e| e.to_string())?;
         if !vault.vault_exists() {
-            return Err("No local vault found on this device. Create or sign in to a vault first."
-                .to_string());
+            return Err(
+                "No local vault found on this device. Create or sign in to a vault first."
+                    .to_string(),
+            );
         }
         vault.unlock_with_dpapi()?;
         (
             vault.current_user.clone(),
-            vault.master_key.ok_or_else(|| "Vault is locked.".to_string())?,
+            Zeroizing::new(
+                vault
+                    .master_key
+                    .ok_or_else(|| "Vault is locked.".to_string())?,
+            ),
         )
     };
 
@@ -519,6 +608,204 @@ pub async fn unlock_with_windows_hello(
     }
 
     Ok(())
+}
+
+#[tauri::command]
+pub async fn change_master_password(
+    current_password: String,
+    new_password: String,
+    state: State<'_, SafeVaultState>,
+    sync: State<'_, SafeSyncState>,
+) -> Result<(), String> {
+    if current_password.is_empty() {
+        return Err("Enter your current master password.".to_string());
+    }
+    if new_password.len() < 8 {
+        return Err("New master password must be at least 8 characters long.".to_string());
+    }
+    if new_password == current_password {
+        return Err("New master password must be different from the current one.".to_string());
+    }
+
+    let old_remembered = load_remembered_session().ok().flatten().is_some();
+    let had_sync_session = crate::crypto::dpapi::load_encrypted_config("sync_session").is_some();
+
+    // Determine whether this vault is linked to a sync account.
+    let (linked_profile, is_unlocked) = {
+        let vault = state.lock().map_err(|e| e.to_string())?;
+        let profile = vault
+            .header
+            .as_ref()
+            .and_then(|h| h.user.clone())
+            .filter(|u| !u.id.is_empty());
+        (profile, vault.is_unlocked)
+    };
+    if !is_unlocked {
+        return Err("Unlock your vault before changing the master password.".to_string());
+    }
+
+    if let Some(profile) = linked_profile {
+        if !sync.is_configured() {
+            return Err(
+                "This vault is linked to a sync account but sync is not configured in this build."
+                    .to_string(),
+            );
+        }
+        if !sync.is_signed_in() {
+            // Try a stored refresh session; otherwise ask the user to sign in first.
+            let _ = sync.restore_session().await;
+        }
+        if !sync.is_signed_in() {
+            return Err(
+                "Sign in to sync before changing the master password of a sync-linked vault."
+                    .to_string(),
+            );
+        }
+
+        let email = profile.email.trim().to_lowercase();
+        if email.is_empty() || !email.contains('@') {
+            return Err("The linked sync profile has no valid email address.".to_string());
+        }
+
+        // Verify current local password and derive old/new sync keys off the command thread.
+        let state_for_verify = state.inner().clone();
+        let current_for_verify = current_password.clone();
+        tokio::task::spawn_blocking(move || {
+            let vault = state_for_verify.lock().map_err(|e| e.to_string())?;
+            vault.verify_master_password(&current_for_verify)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+
+        let email_for_old = email.clone();
+        let current_for_old = current_password.clone();
+        let old_keys =
+            tokio::task::spawn_blocking(move || derive_sync_keys(&email_for_old, &current_for_old))
+                .await
+                .map_err(|e| e.to_string())??;
+        let email_for_new = email.clone();
+        let new_for_keys = new_password.clone();
+        let new_keys =
+            tokio::task::spawn_blocking(move || derive_sync_keys(&email_for_new, &new_for_keys))
+                .await
+                .map_err(|e| e.to_string())??;
+
+        // 1. Reconcile with the old key first so no remote changes are lost.
+        reconcile_vault(&sync, &state, &old_keys.vault_key).await?;
+
+        // 2. Change the sync account password on the backend.
+        sync.change_password(&new_keys.auth_key).await?;
+
+        // 3. Rekey the local vault to the new email-derived key/salt.
+        let state_for_rekey = state.inner().clone();
+        let new_salt = new_keys.salt;
+        let new_key = new_keys.vault_key;
+        tokio::task::spawn_blocking(move || {
+            let mut vault = state_for_rekey.lock().map_err(|e| e.to_string())?;
+            vault.rekey_to(&new_salt, &new_key)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+
+        // 4. Push the re-encrypted blob under the new vault key.
+        let mut pushed = false;
+        let mut last_error = String::new();
+        for _attempt in 0..3 {
+            let remote = sync.fetch_vault().await?;
+            let expected_version = remote.as_ref().map(|r| r.version);
+            let accounts = {
+                let vault = state.lock().map_err(|e| e.to_string())?;
+                vault
+                    .header
+                    .as_ref()
+                    .map(|h| h.accounts.clone())
+                    .unwrap_or_default()
+            };
+            let blob = encrypt_sync_payload(&new_keys.vault_key, &accounts)?;
+            match sync.put_vault(&blob, expected_version).await {
+                Ok(_) => {
+                    pushed = true;
+                    break;
+                }
+                Err(error) if error == SYNC_CONFLICT => {
+                    last_error = error;
+                    continue;
+                }
+                Err(error) => {
+                    last_error = error;
+                    break;
+                }
+            }
+        }
+        if !pushed {
+            return Err(format!(
+                "Password changed on the sync server and locally, but pushing the re-encrypted vault failed: {}. Run Sync Now to retry.",
+                last_error
+            ));
+        }
+        sync.set_last_error(None);
+        sync.set_last_sync(now_ms());
+
+        if had_sync_session {
+            let _ = sync.persist_session(true);
+        }
+    } else {
+        // Local-only vault: verify current password, derive new key with a fresh salt, rekey.
+        let state_arc = state.inner().clone();
+        let current = current_password.clone();
+        let new_pw = new_password.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut vault = state_arc.lock().map_err(|e| e.to_string())?;
+            vault.require_unlocked()?;
+            vault.verify_master_password(&current)?;
+            let salt = crate::crypto::kdf::generate_salt().to_vec();
+            let derived = crate::crypto::kdf::derive_master_key(&new_pw, &salt)?;
+            vault.rekey_to(&salt, &derived.0)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+    }
+
+    if old_remembered {
+        let _ = crate::crypto::dpapi::save_remembered_session("local_vault", &new_password);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn delete_sync_account(
+    state: State<'_, SafeVaultState>,
+    sync: State<'_, SafeSyncState>,
+) -> Result<DeleteAccountOutcome, String> {
+    if !sync.is_configured() {
+        return Err("Encrypted sync is not configured in this build.".to_string());
+    }
+    if !sync.is_signed_in() {
+        return Err("Sign in to sync before deleting the sync account.".to_string());
+    }
+    let (vault_deleted, account_deleted) = sync.delete_account().await?;
+    sync.clear_session();
+    sync.clear_persisted_session();
+    {
+        let mut vault = state.lock().map_err(|e| e.to_string())?;
+        if let Some(header) = vault.header.as_mut() {
+            header.user = None;
+        }
+        vault.current_user = None;
+        if vault.is_unlocked {
+            let _ = vault.save_to_disk();
+        }
+    }
+    let message = if account_deleted {
+        "Sync account and encrypted vault deleted.".to_string()
+    } else {
+        "Encrypted vault deleted. The backend did not allow deleting the login record; contact the sync operator if needed.".to_string()
+    };
+    Ok(DeleteAccountOutcome {
+        vault_deleted,
+        account_deleted,
+        message,
+    })
 }
 
 #[tauri::command]

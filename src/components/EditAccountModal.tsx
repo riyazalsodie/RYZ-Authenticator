@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
   faXmark,
@@ -14,7 +15,8 @@ import {
   faTriangleExclamation,
 } from '@fortawesome/free-solid-svg-icons';
 import { ActiveAccount, Algorithm, DEFAULT_GROUPS } from '../types';
-import { BrandIcon, POPULAR_PRESETS } from './BrandIcon';
+import { BrandIcon } from './BrandIcon';
+import { ServicePresetPicker } from './ServicePresetPicker';
 import { CustomDropdown } from './CustomDropdown';
 import { isMobile } from '../utils/platform';
 import { validateBase32Secret } from '../utils/security';
@@ -34,6 +36,7 @@ interface EditAccountModalProps {
     period?: number;
     group_id?: string | null;
   }) => Promise<void>;
+  onAccountRestored?: () => Promise<void> | void;
 }
 
 export const EditAccountModal: React.FC<EditAccountModalProps> = ({
@@ -42,6 +45,7 @@ export const EditAccountModal: React.FC<EditAccountModalProps> = ({
   availableGroups = [],
   onClose,
   onUpdateAccount,
+  onAccountRestored,
 }) => {
   const [issuer, setIssuer] = useState('');
   const [label, setLabel] = useState('');
@@ -55,6 +59,45 @@ export const EditAccountModal: React.FC<EditAccountModalProps> = ({
   const [showSecret, setShowSecret] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [history, setHistory] = useState<Array<{
+    id: string;
+    action: string;
+    timestamp: number;
+    snapshot: { issuer?: string; label?: string; digits?: number; period?: number };
+  }>>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+  const loadingRef = useRef(loading);
+  loadingRef.current = loading;
+  const modalRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !loadingRef.current) {
+        event.stopPropagation();
+        onClose();
+        return;
+      }
+      if (event.key === 'Tab' && modalRef.current) {
+        const focusable = modalRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        );
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, [isOpen, onClose]);
 
   useEffect(() => {
     if (account) {
@@ -70,6 +113,44 @@ export const EditAccountModal: React.FC<EditAccountModalProps> = ({
       setNewGroupName('');
     }
   }, [account]);
+
+  useEffect(() => {
+    if (!isOpen || !account) {
+      setHistory([]);
+      return;
+    }
+    let cancelled = false;
+    setHistoryLoading(true);
+    invoke<Array<{ id: string; action: string; timestamp: number; snapshot: { issuer?: string; label?: string; digits?: number; period?: number } }>>(
+      'get_account_history',
+      { accountId: account.id }
+    )
+      .then((entries) => {
+        if (!cancelled) setHistory(entries.slice(0, 8));
+      })
+      .catch(() => {
+        if (!cancelled) setHistory([]);
+      })
+      .finally(() => {
+        if (!cancelled) setHistoryLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, account]);
+
+  const handleRestoreHistory = async (entryId: string) => {
+    try {
+      setRestoringId(entryId);
+      await invoke('restore_account_history', { entryId });
+      await onAccountRestored?.();
+      onClose();
+    } catch (err: any) {
+      setError(err?.toString() || 'Failed to restore version');
+    } finally {
+      setRestoringId(null);
+    }
+  };
 
   if (!isOpen || !account) return null;
 
@@ -114,10 +195,20 @@ export const EditAccountModal: React.FC<EditAccountModalProps> = ({
   };
 
   return (
-    <div className={`fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md animate-fade-in ${
-      isMobile() ? 'rounded-none' : 'rounded-2xl'
-    }`}>
-      <div className={`relative w-full max-w-lg max-h-[90vh] overflow-y-auto bg-[#030504] border border-[#00FF88]/20 shadow-[0_0_50px_rgba(0,255,136,0.12)] p-4 sm:p-6 rounded-2xl`}>
+    <div
+      className={`fixed inset-x-0 bottom-0 ${isMobile() ? 'top-0' : 'top-10 rounded-b-2xl'} z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md animate-fade-in ${
+        isMobile() ? 'rounded-none' : ''
+      }`}
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !loading) onClose();
+      }}
+    >
+      <div
+        ref={modalRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="edit-account-title"
+        className={`relative w-full max-w-lg overflow-y-auto modal-scroll bg-[#030504] border border-[#00FF88]/20 shadow-[0_0_50px_rgba(0,255,136,0.12)] p-4 sm:p-6 rounded-2xl ${isMobile() ? 'max-h-[calc(100vh-1.5rem)]' : 'max-h-[calc(100vh-4.5rem)]'}`}>
         {/* Neon accent corner glows */}
         <div className="absolute top-0 right-0 w-32 h-32 bg-[#00FF88]/5 rounded-full blur-2xl pointer-events-none" />
         <div className="absolute bottom-0 left-0 w-32 h-32 bg-[#10B981]/5 rounded-full blur-2xl pointer-events-none" />
@@ -129,12 +220,14 @@ export const EditAccountModal: React.FC<EditAccountModalProps> = ({
               <BrandIcon name={issuer || account.issuer} size={20} className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-semibold text-white tracking-wide">Edit Account</h3>
+              <h3 id="edit-account-title" className="text-base font-semibold text-white tracking-wide">Edit Account</h3>
               <p className="text-xs text-neutral-400">Update security parameters and service profile</p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
+            aria-label="Close edit account dialog"
             className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-white/5 transition-colors"
           >
             <FontAwesomeIcon icon={faXmark} className="w-5 h-5" />
@@ -150,36 +243,20 @@ export const EditAccountModal: React.FC<EditAccountModalProps> = ({
             </div>
           )}
 
-          {/* Quick Service & Icon Presets Switcher */}
+          {/* Service preset picker */}
           <div>
             <label className="block text-[10px] font-semibold text-neutral-400 mb-1.5 uppercase tracking-wider">
-              Select Account Icon / Service Preset (Rockstar Games & 30+ More)
+              Service Preset
             </label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 max-h-28 overflow-y-auto pr-1">
-              {POPULAR_PRESETS.map((preset) => {
-                const isSelected = issuer.toLowerCase() === preset.name.toLowerCase();
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => {
-                      setIssuer(preset.name);
-                      setAlgorithm(preset.algorithm);
-                      setDigits(preset.digits);
-                      setPeriod(preset.period);
-                    }}
-                    className={`flex items-center space-x-1.5 p-1.5 rounded-xl border text-left transition-all ${
-                      isSelected
-                        ? 'bg-[#00FF88]/15 border-[#00FF88] shadow-[0_0_12px_rgba(0,255,136,0.2)]'
-                        : 'bg-[#080D0A] border-white/5 hover:border-[#00FF88]/30 hover:bg-[#0C140F]'
-                    }`}
-                  >
-                    <BrandIcon name={preset.name} size={15} className="w-3.5 h-3.5 shrink-0" />
-                    <span className="text-[10px] font-medium text-neutral-200 truncate">{preset.name}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <ServicePresetPicker
+              value={issuer}
+              onSelect={(preset) => {
+                setIssuer(preset.name);
+                setAlgorithm(preset.algorithm);
+                setDigits(preset.digits);
+                setPeriod(preset.period);
+              }}
+            />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
@@ -247,6 +324,7 @@ export const EditAccountModal: React.FC<EditAccountModalProps> = ({
               <button
                 type="button"
                 onClick={() => setShowSecret(!showSecret)}
+                    aria-label={showSecret ? 'Hide secret' : 'Show secret'}
                 className="ml-2 text-neutral-500 hover:text-white transition-colors p-1"
                 title={showSecret ? "Mask Secret" : "Reveal Secret"}
               >
@@ -335,7 +413,7 @@ export const EditAccountModal: React.FC<EditAccountModalProps> = ({
             </div>
 
             <div className="flex flex-wrap gap-1.5 items-center">
-              {Array.from(new Set([...DEFAULT_GROUPS, ...availableGroups])).map((grp) => {
+              {Array.from(new Map([...DEFAULT_GROUPS, ...availableGroups].map((g) => [g.trim().toLowerCase(), g.trim()])).values()).map((grp) => {
                 const isSelected = selectedGroup.toLowerCase() === grp.toLowerCase();
                 return (
                   <button
@@ -406,6 +484,47 @@ export const EditAccountModal: React.FC<EditAccountModalProps> = ({
                 </button>
               )}
             </div>
+          </div>
+
+          {/* Version History */}
+          <div className="mt-4 rounded-2xl border border-white/[0.06] bg-[#050806] p-3">
+            <div className="mb-2 flex items-center justify-between">
+              <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-neutral-500">
+                Version History
+              </p>
+              <span className="text-[10px] text-neutral-500">{history.length} saved</span>
+            </div>
+            {historyLoading ? (
+              <p className="text-[11px] text-neutral-500">Loading history...</p>
+            ) : history.length === 0 ? (
+              <p className="text-[11px] text-neutral-500">No earlier versions saved yet.</p>
+            ) : (
+              <div className="max-h-32 space-y-1.5 overflow-y-auto pr-1 modal-scroll">
+                {history.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.05] bg-[#030604] px-2.5 py-1.5"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-[11px] font-medium text-neutral-200">
+                        {entry.snapshot.issuer || 'Unnamed'} ? {entry.snapshot.label || 'Account'}
+                      </p>
+                      <p className="text-[9px] text-neutral-500">
+                        {new Date(entry.timestamp).toLocaleString()} ? {entry.action}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRestoreHistory(entry.id)}
+                      disabled={restoringId !== null}
+                      className="shrink-0 rounded-lg border border-[#00FF88]/25 bg-[#00FF88]/10 px-2 py-1 text-[10px] font-semibold text-[#00FF88] hover:bg-[#00FF88]/20 disabled:opacity-50 cursor-pointer"
+                    >
+                      {restoringId === entry.id ? 'Restoring...' : 'Restore'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Action Buttons */}

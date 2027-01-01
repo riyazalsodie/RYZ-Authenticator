@@ -2,7 +2,9 @@
 
 RYZ Sync is an optional encrypted sync layer. Users sign in with an email and their master password. The app uploads **one encrypted vault blob**; the server never receives the master password, the vault key, or plaintext OTP secrets.
 
-The client talks to Supabase Auth + PostgREST over HTTPS. You can replace Supabase with a self-hosted service later without changing the user experience.
+By default, builds talk to a **local loopback-only sync service** at `http://127.0.0.1:8787` (`scripts/local-sync-server.mjs`). Start it with `npm run sync:server` (or install it as a per-user startup task). It stores data only on that device (`%LOCALAPPDATA%\RYZ Auth Sync\data.json` on Windows, `~/.local/share/ryz-auth-sync/data.json` on Linux).
+
+For real multi-device sync, configure a hosted Supabase-compatible endpoint over HTTPS. The client speaks Supabase Auth + PostgREST; no client code changes are needed beyond `RYZ_SYNC_URL` / `RYZ_SYNC_ANON_KEY` (environment, compile-time, or `sync_config.json` in the app data directory). Plain `http://` is accepted only for loopback hosts.
 
 ## How the keys work
 
@@ -117,7 +119,7 @@ npm run tauri build
 
 The anon key is public by design. RLS is the security boundary. Never embed a service-role key.
 
-If no sync configuration is present, the app runs in local-only mode and the sync tab explains that the backend is not configured.
+If the local service is not running (or no hosted configuration is present), the app runs in local-only mode and the sync tab explains that the backend is not configured.
 
 ## 5. Data model
 
@@ -171,3 +173,28 @@ If that database was shared with other people, treat every TOTP seed stored in i
 - [ ] Email confirmation behavior is intentional.
 - [ ] Two-account RLS test passes.
 - [ ] Backups and recovery instructions are visible to users.
+
+
+## 9. Self-hosting with Docker + Caddy (HTTPS)
+
+A ready-to-run self-host preset lives under `deploy/`:
+
+```bash
+cd deploy
+cp .env.example .env   # set RYZ_DOMAIN and a long random RYZ_SYNC_API_KEY
+docker compose up -d --build
+```
+
+- Caddy obtains a TLS certificate for `RYZ_DOMAIN` and proxies to the sync container.
+- The sync server only accepts loopback Host headers or hosts listed in `RYZ_SYNC_ALLOWED_HOSTS` (set from `RYZ_DOMAIN`); browser cross-origin requests are rejected.
+- Point the app at the server by creating `sync_config.json` in the app data directory:
+
+```json
+{ "url": "https://sync.example.com", "anon_key": "<your RYZ_SYNC_API_KEY>" }
+```
+
+- Remote URLs must be HTTPS. Data is persisted in the `ryz_sync_data` Docker volume.
+
+## 10. Deleting a sync account in-app
+
+While signed in, open **Settings -> Delete Sync Account**. The app deletes the encrypted vault row for your user and then calls `DELETE /auth/v1/user` on the backend. The bundled local server and the Docker preset support full account deletion. If you use a hosted Supabase backend, Supabase's anon client cannot delete the auth user; the app deletes the vault blob, reports that the login record remains, and you should contact the operator to delete the auth record.
