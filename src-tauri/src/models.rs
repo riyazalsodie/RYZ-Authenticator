@@ -38,4 +38,13 @@ pub struct SyncStatusResponse {
     pub user_id: Option<String>,
     pub last_sync: Option<u64>,
     pub is_unlocked: bool,
+    pub last_error: Option<String>,
+}
+
+/// Outcome of deleting the sync account and its encrypted vault blob.
+#[derive(Serialize)]
+pub struct DeleteAccountOutcome {
+    pub vault_deleted: bool,
+    pub account_deleted: bool,
+    pub message: String,
 }

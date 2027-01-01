@@ -1,6 +1,7 @@
 import React from 'react';
 import { ViewMode, UserProfile } from '../types';
 import { getAppTagline, isMobile } from '../utils/platform';
+import { useI18n } from '../i18n';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
   faKey,
@@ -17,8 +18,6 @@ interface SidebarProps {
   onSelectView: (view: ViewMode) => void;
   onLock: () => void;
   onLogout: () => void;
-  onSync?: () => void;
-  isSyncing?: boolean;
   accountCount: number;
   favoriteCount: number;
   currentUser?: UserProfile | null;
@@ -33,15 +32,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
   favoriteCount,
   currentUser,
 }) => {
+  const { t } = useI18n();
   const navItems = [
-    { id: 'all' as ViewMode, label: 'All Accounts', shortLabel: 'Accounts', icon: faKey, count: accountCount },
-    { id: 'favorites' as ViewMode, label: 'Favorites', shortLabel: 'Favorites', icon: faStar, count: favoriteCount },
-    { id: 'groups' as ViewMode, label: 'Groups', shortLabel: 'Groups', icon: faFolder },
-    { id: 'settings' as ViewMode, label: 'Settings', shortLabel: 'Settings', icon: faGear },
+    { id: 'all' as ViewMode, label: t('All Accounts'), shortLabel: t('Accounts'), icon: faKey, count: accountCount },
+    { id: 'favorites' as ViewMode, label: t('Favorites'), shortLabel: t('Favorites'), icon: faStar, count: favoriteCount },
+    { id: 'groups' as ViewMode, label: t('Groups'), shortLabel: t('Groups'), icon: faFolder },
+    { id: 'settings' as ViewMode, label: t('Settings'), shortLabel: t('Settings'), icon: faGear },
   ];
 
   const activeIndex = Math.max(0, navItems.findIndex((i) => i.id === currentView));
   const mobileMode = isMobile();
+
+  const iconAnimationClass = (id: ViewMode, isActive: boolean) => {
+    if (!isActive) return '';
+    switch (id) {
+      case 'all':
+        return 'nav-icon-key';
+      case 'favorites':
+        return 'nav-icon-star';
+      case 'groups':
+        return 'nav-icon-folder';
+      case 'settings':
+        return 'nav-icon-gear';
+      default:
+        return '';
+    }
+  };
+
+  const iconShellClass = (id: ViewMode, isActive: boolean) =>
+    isActive ? `sidebar-icon-shell sidebar-icon-shell-${id}` : '';
 
   return (
     <>
@@ -58,7 +77,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               />
               <div>
                 <h1 className="text-sm font-nasalization tracking-wider text-white">RYZ AUTH</h1>
-                <p className="text-[10px] text-neutral-400 font-medium">{getAppTagline()}</p>
+                <p className="text-[10px] text-neutral-400 font-medium">{t(getAppTagline())}</p>
               </div>
             </div>
 
@@ -77,16 +96,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             )}
 
-            {/* Navigation Items with Animated Sliding Indicator */}
-            <nav className="relative p-1 bg-[#050806] border border-white/5 rounded-2xl flex flex-col box-border">
-              <div
-                className="absolute left-1 right-1 rounded-xl bg-[#00FF88]/15 border border-[#00FF88]/40 shadow-[0_0_20px_rgba(0,255,136,0.2)] transition-all duration-300 ease-out pointer-events-none z-0"
-                style={{
-                  height: '40px',
-                  top: `calc(${activeIndex} * 44px + 4px)`,
-                }}
-              />
-
+            {/* Navigation Items */}
+            <nav className="relative p-1 bg-[#050806] border border-white/5 rounded-2xl flex flex-col box-border gap-0.5">
               {navItems.map((item) => {
                 const isActive = currentView === item.id;
                 return (
@@ -94,18 +105,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => onSelectView(item.id)}
-                    className="relative z-10 w-full h-10 my-[2px] flex items-center justify-between px-3 rounded-xl text-xs font-medium focus:outline-none cursor-pointer"
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`relative z-10 w-full h-10 flex items-center justify-between px-3 rounded-xl text-xs font-medium border transition-all duration-300 ease-out focus:outline-none cursor-pointer ${
+                      isActive
+                        ? 'bg-[#00FF88]/12 border-[#00FF88]/40 shadow-[0_0_20px_rgba(0,255,136,0.18)]'
+                        : 'border-transparent hover:bg-white/[0.04] hover:border-white/5'
+                    }`}
                   >
                     <div className="flex items-center space-x-3">
-                      <FontAwesomeIcon
-                        icon={item.icon}
-                        className={`w-3.5 h-3.5 transition-colors duration-200 ${
-                          isActive ? 'text-[#00FF88]' : 'text-neutral-500'
-                        }`}
-                      />
+                      <span
+                        className={`relative inline-flex h-4 w-4 shrink-0 items-center justify-center ${iconShellClass(
+                          item.id,
+                          isActive
+                        )}`}
+                      >
+                        <FontAwesomeIcon
+                          key={`${item.id}-${isActive ? currentView : 'idle'}`}
+                          icon={item.icon}
+                          className={`relative z-10 w-3.5 h-3.5 transition-colors duration-200 ${iconAnimationClass(
+                            item.id,
+                            isActive
+                          )} ${isActive ? 'text-[#00FF88]' : 'text-neutral-500'}`}
+                        />
+                      </span>
                       <span
                         className={`transition-all duration-200 ${
-                          isActive ? 'text-white font-bold scale-[1.02]' : 'text-neutral-400 hover:text-neutral-200'
+                          isActive ? 'text-white font-bold' : 'text-neutral-400 hover:text-neutral-200'
                         }`}
                       >
                         {item.label}
@@ -131,19 +156,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {/* Lock & Logout Actions */}
           <div className="pt-3 border-t border-white/5 space-y-1">
             <button
+              type="button"
               onClick={onLock}
+              aria-label="Lock Vault"
               className="w-full flex items-center space-x-3 px-3 py-2 rounded-lg text-xs font-medium text-neutral-400 hover:text-neutral-200 hover:bg-white/5 transition-colors cursor-pointer"
             >
               <FontAwesomeIcon icon={faLock} className="w-3.5 h-3.5 text-neutral-500" />
-              <span>Lock Vault</span>
+              <span>{t('Lock Vault')}</span>
             </button>
 
             <button
+              type="button"
               onClick={onLogout}
+              aria-label="Sign Out"
               className="w-full flex items-center space-x-3 px-3 py-2 rounded-lg text-xs font-medium text-red-400/80 hover:text-red-300 hover:bg-red-500/10 transition-colors cursor-pointer"
             >
               <FontAwesomeIcon icon={faRightFromBracket} className="w-3.5 h-3.5" />
-              <span>Sign Out</span>
+              <span>{t('Sign Out')}</span>
             </button>
           </div>
         </aside>
@@ -172,15 +201,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectView(item.id)}
+                aria-current={isActive ? 'page' : undefined}
                 className="relative z-10 flex flex-col items-center justify-center py-2 px-1 rounded-xl focus:outline-none cursor-pointer"
               >
                 <div className="relative flex items-center justify-center">
-                  <FontAwesomeIcon
-                    icon={item.icon}
-                    className={`w-4 h-4 transition-colors duration-200 ${
-                      isActive ? 'text-[#00FF88]' : 'text-neutral-500'
-                    }`}
-                  />
+                  <span
+                    className={`relative inline-flex h-4 w-4 shrink-0 items-center justify-center ${iconShellClass(
+                      item.id,
+                      isActive
+                    )}`}
+                  >
+                    <FontAwesomeIcon
+                      key={`${item.id}-${isActive ? currentView : 'idle'}`}
+                      icon={item.icon}
+                      className={`relative z-10 w-4 h-4 transition-colors duration-200 ${iconAnimationClass(
+                        item.id,
+                        isActive
+                      )} ${isActive ? 'text-[#00FF88]' : 'text-neutral-500'}`}
+                    />
+                  </span>
                   {item.count !== undefined && item.count > 0 && (
                     <span
                       className={`absolute -top-1.5 -right-3.5 text-[9px] font-bold px-1.5 py-0.2 rounded-full leading-tight ${

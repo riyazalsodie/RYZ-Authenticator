@@ -22,14 +22,6 @@ export function isWindows(): boolean {
   return getPlatform() === 'windows';
 }
 
-export function isMac(): boolean {
-  return getPlatform() === 'mac';
-}
-
-export function isLinux(): boolean {
-  return getPlatform() === 'linux';
-}
-
 export function getAppTagline(): string {
   const p = getPlatform();
   if (p === 'android' || p === 'ios') return 'No-Bloat Authenticator for Mobile';
@@ -58,78 +50,25 @@ export function getRememberLabel(): string {
 }
 
 /**
- * Platform-adaptive security badge metadata
- */
-export function getHardwareSecurityBadge(): { title: string; label: string } {
-  const p = getPlatform();
-  switch (p) {
-    case 'android':
-      return {
-        title: 'Protected by Android Hardware Keystore & device-bound encryption. Zero cloud session leak vulnerability.',
-        label: 'Hardware Keystore',
-      };
-    case 'ios':
-      return {
-        title: 'Protected by Apple Secure Enclave & Keychain hardware encryption. Zero cloud session leak vulnerability.',
-        label: 'Secure Enclave',
-      };
-    case 'mac':
-      return {
-        title: 'Protected by Apple Secure Enclave & macOS Keychain encryption. Zero cloud session leak vulnerability.',
-        label: 'Secure Enclave',
-      };
-    case 'linux':
-      return {
-        title: 'Protected by Hardware-derived machine entropy & System Keyring. Zero cloud session leak vulnerability.',
-        label: 'Hardware Guard',
-      };
-    case 'windows':
-    default:
-      return {
-        title: 'Protected by Windows DPAPI hardware-bound encryption. No browser cookies or cloud session tokens exist to steal.',
-        label: 'DPAPI Anti-Theft',
-      };
-  }
-}
-
-/**
  * Platform-adaptive Biometric / Quick Unlock button label
  */
 export function getBiometricUnlockLabel(): string {
-  const p = getPlatform();
-  switch (p) {
-    case 'android':
-      return 'Unlock with Biometrics / Fingerprint';
-    case 'ios':
-      return 'Unlock with Face ID / Touch ID';
-    case 'mac':
-      return 'Unlock with Touch ID';
-    case 'linux':
-      return 'Unlock with System Keyring';
-    case 'windows':
-    default:
-      return 'Unlock with Windows Hello / DPAPI';
-  }
+  if (isWindows()) return 'Unlock with Windows Hello';
+  if (getPlatform() === 'android') return 'Unlock with Fingerprint / Biometrics';
+  return 'Unlock with your master password';
 }
 
 /**
  * Platform-adaptive error message on biometric unlock failure
  */
 export function getBiometricErrorMessage(): string {
-  const p = getPlatform();
-  switch (p) {
-    case 'android':
-      return 'Biometric or device credential authentication failed.';
-    case 'ios':
-      return 'Face ID / Touch ID authentication failed.';
-    case 'mac':
-      return 'Touch ID authentication failed.';
-    case 'linux':
-      return 'System Keyring authentication failed.';
-    case 'windows':
-    default:
-      return 'Windows Hello biometric or PIN authentication failed.';
+  if (isWindows()) {
+    return 'Windows Hello verification was cancelled or failed. Use your master password instead.';
   }
+  if (getPlatform() === 'android') {
+    return 'Biometric unlock was cancelled or failed. Use your master password instead.';
+  }
+  return 'Quick unlock is not available on this platform. Use your master password.';
 }
 
 /**
@@ -147,15 +86,15 @@ export function getAutostartInfo(): { title: string; description: string; suppor
   if (p === 'mac') {
     return {
       title: 'Launch on macOS Login',
-      description: 'Automatically starts RYZ Auth in the menu bar when you log into macOS.',
-      supported: true,
+      description: 'Not implemented on this platform yet.',
+      supported: false,
     };
   }
   if (p === 'linux') {
     return {
       title: 'Launch on System Startup',
-      description: 'Automatically starts RYZ Auth upon desktop session startup.',
-      supported: true,
+      description: 'Not implemented on this platform yet.',
+      supported: false,
     };
   }
   return {
@@ -168,34 +107,39 @@ export function getAutostartInfo(): { title: string; description: string; suppor
 /**
  * Platform-adaptive protection status in Settings
  */
-export function getProtectionStatus(): { title: string; description: string } {
+export function getProtectionStatus(): { title: string; description: string; available: boolean } {
   const p = getPlatform();
   switch (p) {
     case 'android':
       return {
-        title: 'Android Keystore / Hardware Enclave',
-        description: 'Active. Master keys are hardware-bound using device cryptographic entropy.',
+        title: 'Encrypted Vault Protection',
+        description: 'Active. Accounts are encrypted with XChaCha20-Poly1305. Native Keystore quick unlock is not enabled yet.',
+        available: false,
       };
     case 'ios':
       return {
-        title: 'Apple Secure Enclave / Keychain',
-        description: 'Active. Master keys are hardware-bound using Apple Secure Enclave.',
+        title: 'Encrypted Vault Protection',
+        description: 'Active. Accounts are encrypted with XChaCha20-Poly1305. Native Keychain quick unlock is not enabled yet.',
+        available: false,
       };
     case 'mac':
       return {
-        title: 'macOS Keychain / Secure Enclave',
-        description: 'Active. Master keys are bound to your macOS user keychain.',
+        title: 'Encrypted Vault Protection',
+        description: 'Active. Accounts are encrypted with XChaCha20-Poly1305. Native Keychain quick unlock is not enabled yet.',
+        available: false,
       };
     case 'linux':
       return {
-        title: 'Secret Service / Hardware Guard',
-        description: 'Active. Master keys are bound to machine-id and local user keyring.',
+        title: 'Encrypted Vault Protection',
+        description: 'Active. Accounts are encrypted with XChaCha20-Poly1305. Native Secret Service quick unlock is not enabled yet.',
+        available: false,
       };
     case 'windows':
     default:
       return {
-        title: 'Windows Hello / DPAPI Protection',
-        description: 'Active. Vault keys are bound to your Windows user profile credentials.',
+        title: 'Windows Hello + DPAPI Protection',
+        description: 'Active. Quick unlock requires Windows Hello verification before the DPAPI-wrapped vault key is released.',
+        available: true,
       };
   }
 }

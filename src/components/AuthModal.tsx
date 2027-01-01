@@ -1,11 +1,14 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
   getRememberLabel,
   getBiometricUnlockLabel,
   getBiometricErrorMessage,
   isMobile,
+  isWindows,
 } from '../utils/platform';
+import type { UserProfile } from '../types';
 import {
   faKey,
   faFingerprint,
@@ -18,7 +21,10 @@ import {
   faEnvelope,
   faShieldHalved,
   faCloud,
+  faTrash,
 } from '@fortawesome/free-solid-svg-icons';
+import { ConfirmModal } from './ConfirmModal';
+import { useI18n } from '../i18n';
 
 export interface AuthModalProps {
   onLogin: (identifier: string, pass: string, rememberMe: boolean) => Promise<void>;
@@ -26,9 +32,12 @@ export interface AuthModalProps {
   onLocalUnlock: (pass: string, rememberMe: boolean) => Promise<void>;
   onLocalSetup: (pass: string, rememberMe: boolean) => Promise<void>;
   onUnlockWindowsHello: () => Promise<void>;
+  onUnlockAndroidBiometric?: () => Promise<void>;
   onResetVault: () => Promise<void>;
   initialMode?: 'local-unlock' | 'local-setup' | 'cloud-login' | 'cloud-register';
+  vaultExists?: boolean;
   syncConfigured?: boolean;
+  linkedUser?: UserProfile | null;
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
@@ -37,11 +46,36 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onLocalUnlock,
   onLocalSetup,
   onUnlockWindowsHello,
+  onUnlockAndroidBiometric,
   onResetVault,
   initialMode = 'local-unlock',
+  vaultExists = true,
   syncConfigured = false,
+  linkedUser = null,
 }) => {
+  const { t } = useI18n();
   const [mode, setMode] = useState<'local-unlock' | 'local-setup' | 'cloud-login' | 'cloud-register'>(initialMode);
+
+  // Keep the internal mode in sync when App changes initialMode after status checks.
+  useEffect(() => {
+    setMode(initialMode);
+  }, [initialMode]);
+
+  // With no vault on disk, the Local tab must always offer setup, never unlock.
+  useEffect(() => {
+    if (!vaultExists && (mode === 'local-unlock' || mode === 'local-setup')) {
+      setMode('local-setup');
+    }
+  }, [vaultExists, mode]);
+
+  // Reset lockout/error state when switching between local and cloud auth.
+  useEffect(() => {
+    setFailedAttempts(0);
+    setLockoutSeconds(0);
+    setError(null);
+    lastSubmitTimeRef.current = 0;
+  }, [mode]);
+  const isLinkedVault = !!linkedUser?.id;
 
   // Local Vault fields
   const [localPassword, setLocalPassword] = useState('');
@@ -66,11 +100,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [showConfirmReset, setShowConfirmReset] = useState(false);
+  const [androidBiometricAvailable, setAndroidBiometricAvailable] = useState(false);
 
   // Rate limiting & lockout state
   const [failedAttempts, setFailedAttempts] = useState(0);
   const [lockoutSeconds, setLockoutSeconds] = useState(0);
   const lastSubmitTimeRef = useRef<number>(0);
+  const wasLockedOutRef = useRef(false);
+
+  useEffect(() => {
+    if (isMobile()) {
+      invoke<boolean>('android_biometric_available')
+        .then((available) => setAndroidBiometricAvailable(!!available))
+        .catch(() => setAndroidBiometricAvailable(false));
+    }
+  }, []);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -82,17 +126,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   }, [regUsername, regEmail, regPassword, localPassword, mode]);
 
   useEffect(() => {
+    if (mode === 'cloud-login' && linkedUser?.email) {
+      setIdentifier((prev) => prev || linkedUser.email);
+    }
+  }, [mode, linkedUser]);
+
+  useEffect(() => {
     if (lockoutSeconds <= 0) return;
-    const timer = setInterval(() => {
-      setLockoutSeconds((prev) => {
-        if (prev <= 1) {
-          setError(null);
-          return 0;
-        }
-        return prev - 1;
-      });
+    const timer = setTimeout(() => {
+      setLockoutSeconds((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
-    return () => clearInterval(timer);
+    return () => clearTimeout(timer);
+  }, [lockoutSeconds]);
+
+  useEffect(() => {
+    if (lockoutSeconds === 0 && wasLockedOutRef.current) {
+      wasLockedOutRef.current = false;
+      setError(null);
+    }
   }, [lockoutSeconds]);
 
   const passwordAudit = useMemo(() => {
@@ -156,6 +207,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     const lockMatch = cleanMsg.match(/lockout\s*active.*?wait\s*(\d+)\s*s/i) || cleanMsg.match(/try again in\s*(\d+)\s*s/i);
     if (lockMatch && lockMatch[1]) {
+      wasLockedOutRef.current = true;
       setLockoutSeconds(parseInt(lockMatch[1], 10));
       return;
     }
@@ -171,6 +223,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const next = prev + 1;
       if (next >= 5) {
         const lockTime = Math.min(30 * Math.pow(2, next - 5), 300);
+        wasLockedOutRef.current = true;
         setLockoutSeconds(lockTime);
       }
       return next;
@@ -230,6 +283,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setError('Please enter both your identifier and password');
       return;
     }
+    setError(null);
     setLoading(true);
     try {
       await onLogin(cleanId, loginPassword, rememberMe);
@@ -244,6 +298,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   // Cloud Register Submit
   const handleCloudRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLinkedVault) {
+      setError('This device is already linked to a sync account. Sign in instead, or reset the local vault first.');
+      return;
+    }
     if (!checkSubmissionGuard()) return;
     const cleanUser = regUsername.trim();
     const cleanMail = regEmail.trim();
@@ -252,7 +310,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setError('All fields are required to register');
       return;
     }
-    if (cleanUser.length < 3 || !/^[a-zA-Z0-9_.-]+$/.test(cleanUser)) {
+    if (cleanUser.length < 3 || cleanUser.length > 32 || !/^[a-zA-Z0-9_.-]+$/.test(cleanUser)) {
       setError('Username must be 3-32 characters (letters, numbers, ., _, -)');
       return;
     }
@@ -269,12 +327,27 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       return;
     }
 
+    setError(null);
     setLoading(true);
     try {
       await onRegister(cleanUser, cleanMail, regPassword, rememberMe);
       setFailedAttempts(0);
     } catch (err: any) {
       handleAuthError(err, 'Registration failed. Check network or choose a different username/email.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleAndroidBiometric = async () => {
+    if (lockoutSeconds > 0 || !onUnlockAndroidBiometric) return;
+    setError(null);
+    setLoading(true);
+    try {
+      await onUnlockAndroidBiometric();
+      setFailedAttempts(0);
+    } catch (err: any) {
+      handleAuthError(err, getBiometricErrorMessage());
     } finally {
       setLoading(false);
     }
@@ -320,11 +393,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <h2 className="text-base font-bold text-white tracking-wider uppercase">
             {isLocal
               ? mode === 'local-unlock'
-                ? 'Unlock Local Vault'
-                : 'Create Local Vault'
+                ? t('Unlock Local Vault')
+                : t('Create Local Vault')
               : mode === 'cloud-login'
-              ? 'Sync Account Sign In'
-              : 'Create Sync Account'}
+              ? t('Sync Account Sign In')
+              : t('Create Sync Account')}
           </h2>
           <div className="flex items-center justify-center space-x-1.5 mt-1 text-[11px] text-neutral-400">
             <span className="w-1.5 h-1.5 rounded-full bg-[#00FF88] shadow-[0_0_6px_#00FF88]" />
@@ -349,7 +422,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <button
             type="button"
             onClick={() => {
-              setMode(mode === 'local-setup' ? 'local-setup' : 'local-unlock');
+              setMode(vaultExists ? 'local-unlock' : 'local-setup');
               setError(null);
             }}
             className="relative flex-1 flex items-center justify-center space-x-1.5 z-10 focus:outline-none cursor-pointer"
@@ -360,7 +433,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 isLocal ? 'text-black font-bold scale-105' : 'text-neutral-400 font-medium hover:text-white'
               }`}
             >
-              Local Vault
+              {t('Local Vault')}
             </span>
           </button>
 
@@ -378,7 +451,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 !isLocal ? 'text-black font-bold scale-105' : 'text-neutral-400 font-medium hover:text-white'
               }`}
             >
-              Cloud Sync
+              {t('Cloud Sync')}
             </span>
           </button>
         </div>
@@ -397,21 +470,43 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         {/* ==================== 1. LOCAL UNLOCK MODE ==================== */}
         {mode === 'local-unlock' && (
           <form onSubmit={handleLocalUnlockSubmit} className="w-full space-y-3.5">
-            <button
-              type="button"
-              onClick={handleHello}
-              disabled={loading || lockoutSeconds > 0}
-              className="w-full flex items-center justify-center space-x-2 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-neutral-200 transition-all hover:border-[#00FF88]/40 cursor-pointer active:scale-98 disabled:opacity-40"
-            >
-              <FontAwesomeIcon icon={faFingerprint} className="w-4 h-4 text-[#00FF88]" />
-              <span>{getBiometricUnlockLabel()}</span>
-            </button>
+            {isMobile() && androidBiometricAvailable && onUnlockAndroidBiometric && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleAndroidBiometric}
+                  disabled={loading || lockoutSeconds > 0}
+                  className="w-full flex items-center justify-center space-x-2 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-neutral-200 transition-all hover:border-[#00FF88]/40 cursor-pointer active:scale-98 disabled:opacity-40"
+                >
+                  <FontAwesomeIcon icon={faFingerprint} className="w-4 h-4 text-[#00FF88]" />
+                  <span>{t(getBiometricUnlockLabel())}</span>
+                </button>
+                <div className="flex items-center w-full my-0.5">
+                  <div className="flex-1 border-t border-white/10"></div>
+                  <span className="px-2 text-[10px] text-neutral-500 font-semibold tracking-wider">{t('OR MASTER PASSWORD')}</span>
+                  <div className="flex-1 border-t border-white/10"></div>
+                </div>
+              </>
+            )}
+            {isWindows() && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleHello}
+                  disabled={loading || lockoutSeconds > 0}
+                  className="w-full flex items-center justify-center space-x-2 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-neutral-200 transition-all hover:border-[#00FF88]/40 cursor-pointer active:scale-98 disabled:opacity-40"
+                >
+                  <FontAwesomeIcon icon={faFingerprint} className="w-4 h-4 text-[#00FF88]" />
+                  <span>{t(getBiometricUnlockLabel())}</span>
+                </button>
 
-            <div className="flex items-center w-full my-0.5">
-              <div className="flex-1 border-t border-white/10"></div>
-              <span className="px-2 text-[10px] text-neutral-500 font-semibold tracking-wider">OR MASTER PASSWORD</span>
-              <div className="flex-1 border-t border-white/10"></div>
-            </div>
+                <div className="flex items-center w-full my-0.5">
+                  <div className="flex-1 border-t border-white/10"></div>
+                  <span className="px-2 text-[10px] text-neutral-500 font-semibold tracking-wider">{t('OR MASTER PASSWORD')}</span>
+                  <div className="flex-1 border-t border-white/10"></div>
+                </div>
+              </>
+            )}
 
             <div className="relative">
               <div className="group flex items-center h-[46px] bg-[#050806] border border-white/10 rounded-xl px-3.5 focus-within:border-[#00FF88] focus-within:ring-2 focus-within:ring-[#00FF88]/20 focus-within:shadow-[0_0_20px_rgba(0,255,136,0.18)] transition-all">
@@ -422,7 +517,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   onChange={(e) => setLocalPassword(e.target.value)}
                   onKeyDown={(e) => setCapsLock(e.getModifierState('CapsLock'))}
                   onKeyUp={(e) => setCapsLock(e.getModifierState('CapsLock'))}
-                  placeholder="Enter master password..."
+                  placeholder={t('Enter master password...')}
                   autoFocus
                   disabled={lockoutSeconds > 0}
                   className="w-full bg-transparent text-sm text-white placeholder-neutral-500 focus:outline-none tracking-wider disabled:opacity-50"
@@ -431,7 +526,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
                   className="text-neutral-500 hover:text-white transition-colors p-1 rounded-md ml-1.5 focus:outline-none cursor-pointer"
-                  tabIndex={-1}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
                 >
                   <FontAwesomeIcon icon={showPassword ? faEyeSlash : faEye} className="w-4 h-4" />
                 </button>
@@ -462,7 +557,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   )}
                 </div>
                 <span className="text-xs text-neutral-300 group-hover:text-white transition-colors font-medium">
-                  {getRememberLabel()}
+                  {t(getRememberLabel())}
                 </span>
               </label>
 
@@ -484,13 +579,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               {loading ? (
                 <>
                   <FontAwesomeIcon icon={faArrowsRotate} className="w-3.5 h-3.5 animate-spin" />
-                  <span>Unlocking Vault...</span>
+                  <span>{t('Unlocking Vault...')}</span>
                 </>
               ) : lockoutSeconds > 0 ? (
                 <span>Locked ({lockoutSeconds}s)</span>
               ) : (
                 <>
-                  <span>Unlock Local Vault</span>
+                  <span>{t('Unlock Local Vault')}</span>
                   <FontAwesomeIcon icon={faArrowRight} className="w-3.5 h-3.5" />
                 </>
               )}
@@ -512,7 +607,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   type={showPassword ? 'text' : 'password'}
                   value={localPassword}
                   onChange={(e) => setLocalPassword(e.target.value)}
-                  placeholder="Create master password (min 8 chars)..."
+                  placeholder={t('Create master password (min 8 chars)...')}
                   autoFocus
                   className="w-full bg-transparent text-sm text-white placeholder-neutral-500 focus:outline-none tracking-wider"
                 />
@@ -520,7 +615,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
                   className="text-neutral-500 hover:text-white transition-colors p-1 rounded-md ml-1.5 focus:outline-none cursor-pointer"
-                  tabIndex={-1}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
                 >
                   <FontAwesomeIcon icon={showPassword ? faEyeSlash : faEye} className="w-4 h-4" />
                 </button>
@@ -531,7 +626,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             {localPassword && (
               <div className="space-y-1.5 text-left">
                 <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-neutral-400 font-medium">Strength:</span>
+                  <span className="text-neutral-400 font-medium">{t('Strength:')}</span>
                   <span className="text-[#00FF88] font-bold">{passwordAudit.label}</span>
                 </div>
                 <div className="h-1.5 w-full bg-white/10 rounded-full overflow-hidden flex space-x-1">
@@ -553,7 +648,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 type={showPassword ? 'text' : 'password'}
                 value={localConfirmPassword}
                 onChange={(e) => setLocalConfirmPassword(e.target.value)}
-                placeholder="Confirm master password..."
+                placeholder={t('Confirm master password...')}
                 className="w-full bg-transparent text-sm text-white placeholder-neutral-500 focus:outline-none tracking-wider"
               />
             </div>
@@ -580,7 +675,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   )}
                 </div>
                 <span className="text-xs text-neutral-300 group-hover:text-white transition-colors font-medium">
-                  {getRememberLabel()}
+                  {t(getRememberLabel())}
                 </span>
               </label>
             </div>
@@ -593,11 +688,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               {loading ? (
                 <>
                   <FontAwesomeIcon icon={faArrowsRotate} className="w-3.5 h-3.5 animate-spin" />
-                  <span>Creating Vault...</span>
+                  <span>{t('Creating Vault...')}</span>
                 </>
               ) : (
                 <>
-                  <span>Create Encrypted Vault</span>
+                  <span>{t('Create Encrypted Vault')}</span>
                   <FontAwesomeIcon icon={faArrowRight} className="w-3.5 h-3.5" />
                 </>
               )}
@@ -664,7 +759,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         type="email"
                         value={identifier}
                         onChange={(e) => setIdentifier(e.target.value)}
-                        placeholder="Email address..."
+                        placeholder={t('Email address...')}
                         autoFocus
                         disabled={lockoutSeconds > 0}
                         className="w-full bg-transparent text-sm text-white placeholder-neutral-500 focus:outline-none tracking-wider disabled:opacity-50"
@@ -678,7 +773,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           type={showPassword ? 'text' : 'password'}
                           value={loginPassword}
                           onChange={(e) => setLoginPassword(e.target.value)}
-                          placeholder="Password..."
+                          placeholder={t('Password...')}
                           disabled={lockoutSeconds > 0}
                           className="w-full bg-transparent text-sm text-white placeholder-neutral-500 focus:outline-none tracking-wider disabled:opacity-50"
                         />
@@ -686,7 +781,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           type="button"
                           onClick={() => setShowPassword(!showPassword)}
                           className="text-neutral-500 hover:text-white transition-colors p-1 rounded-md ml-1.5 focus:outline-none cursor-pointer"
-                          tabIndex={-1}
+                          aria-label={showPassword ? 'Hide password' : 'Show password'}
                         >
                           <FontAwesomeIcon icon={showPassword ? faEyeSlash : faEye} className="w-4 h-4" />
                         </button>
@@ -715,7 +810,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           )}
                         </div>
                         <span className="text-xs text-neutral-300 group-hover:text-white transition-colors font-medium">
-                          {getRememberLabel()}
+                          {t(getRememberLabel())}
                         </span>
                       </label>
                     </div>
@@ -728,11 +823,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       {loading ? (
                         <>
                           <FontAwesomeIcon icon={faArrowsRotate} className="w-3.5 h-3.5 animate-spin" />
-                          <span>Signing In...</span>
+                          <span>{t('Signing In...')}</span>
                         </>
                       ) : (
                         <>
-                          <span>Sign In & Sync Vault</span>
+                          <span>{t('Sign In & Sync Vault')}</span>
                           <FontAwesomeIcon icon={faArrowRight} className="w-3.5 h-3.5" />
                         </>
                       )}
@@ -741,7 +836,43 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 )}
 
                 {/* ==================== CLOUD REGISTER ==================== */}
-                {mode === 'cloud-register' && (
+                {mode === 'cloud-register' && isLinkedVault && (
+                  <div className="w-full space-y-3 text-left">
+                    <div className="rounded-xl border border-amber-500/25 bg-amber-950/20 p-3">
+                      <p className="text-xs font-semibold text-amber-200">
+                        This device is already linked to a sync account
+                      </p>
+                      <p className="mt-1 text-[11px] leading-relaxed text-amber-100/70">
+                        {linkedUser?.email || linkedUser?.username} is already connected to this local vault.
+                        Sign in with that account to resume sync. To use a different sync account, export a local
+                        backup and reset the vault first.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setError(null);
+                        setMode('cloud-login');
+                      }}
+                      className="w-full flex items-center justify-center space-x-2 py-3 rounded-xl bg-[#00FF88] text-black font-bold text-xs hover:bg-[#00E676] active:scale-98 transition-all shadow-[0_0_25px_rgba(0,255,136,0.3)] cursor-pointer"
+                    >
+                      <span>{t('Go to Sign In')}</span>
+                      <FontAwesomeIcon icon={faArrowRight} className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setError(null);
+                        setShowConfirmReset(true);
+                      }}
+                      className="w-full py-2.5 rounded-xl bg-white/5 hover:bg-red-500/10 border border-white/10 hover:border-red-500/30 text-xs font-semibold text-neutral-300 hover:text-red-300 transition-colors cursor-pointer"
+                    >
+                      Reset Local Vault
+                    </button>
+                  </div>
+                )}
+
+                {mode === 'cloud-register' && !isLinkedVault && (
                   <form onSubmit={handleCloudRegisterSubmit} className="w-full space-y-3">
                     <div className="group flex items-center h-[46px] bg-[#050806] border border-white/10 rounded-xl px-3.5 focus-within:border-[#00FF88] focus-within:ring-2 focus-within:ring-[#00FF88]/20 focus-within:shadow-[0_0_20px_rgba(0,255,136,0.18)] transition-all">
                       <FontAwesomeIcon icon={faUser} className="w-4 h-4 text-neutral-500 group-focus-within:text-[#00FF88] transition-colors shrink-0 mr-2.5" />
@@ -749,7 +880,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         type="text"
                         value={regUsername}
                         onChange={(e) => setRegUsername(e.target.value)}
-                        placeholder="Choose username..."
+                        placeholder={t('Choose username...')}
                         autoFocus
                         className="w-full bg-transparent text-sm text-white placeholder-neutral-500 focus:outline-none tracking-wider"
                       />
@@ -764,7 +895,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         type="email"
                         value={regEmail}
                         onChange={(e) => setRegEmail(e.target.value)}
-                        placeholder="Enter email address..."
+                        placeholder={t('Enter email address...')}
                         className="w-full bg-transparent text-sm text-white placeholder-neutral-500 focus:outline-none tracking-wider"
                       />
                     </div>
@@ -778,7 +909,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         type={showPassword ? 'text' : 'password'}
                         value={regPassword}
                         onChange={(e) => setRegPassword(e.target.value)}
-                        placeholder="Password (min 8 chars)..."
+                        placeholder={t('Password (min 8 chars)...')}
                         className="w-full bg-transparent text-sm text-white placeholder-neutral-500 focus:outline-none tracking-wider"
                       />
                     </div>
@@ -787,7 +918,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     {regPassword && (
                       <div className="space-y-1 text-left">
                         <div className="flex items-center justify-between text-[11px]">
-                          <span className="text-neutral-400 font-medium">Strength:</span>
+                          <span className="text-neutral-400 font-medium">{t('Strength:')}</span>
                           <span className="text-[#00FF88] font-bold">{passwordAudit.label}</span>
                         </div>
                         <div className="h-1.5 w-full bg-white/10 rounded-full overflow-hidden flex space-x-1">
@@ -809,7 +940,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         type={showPassword ? 'text' : 'password'}
                         value={regConfirmPassword}
                         onChange={(e) => setRegConfirmPassword(e.target.value)}
-                        placeholder="Confirm password..."
+                        placeholder={t('Confirm password...')}
                         className="w-full bg-transparent text-sm text-white placeholder-neutral-500 focus:outline-none tracking-wider"
                       />
                     </div>
@@ -822,11 +953,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       {loading ? (
                         <>
                           <FontAwesomeIcon icon={faArrowsRotate} className="w-3.5 h-3.5 animate-spin" />
-                          <span>Creating Account...</span>
+                          <span>{t('Creating Account...')}</span>
                         </>
                       ) : (
                         <>
-                          <span>Create Sync Account</span>
+                          <span>{t('Create Sync Account ')}</span>
                           <FontAwesomeIcon icon={faArrowRight} className="w-3.5 h-3.5" />
                         </>
                       )}
@@ -838,41 +969,27 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         )}
 
         {/* Reset Confirmation Modal */}
-        {showConfirmReset && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
-            <div className="w-full max-w-sm bg-[#080D0A] border border-red-500/40 rounded-2xl p-6 space-y-4 shadow-[0_0_50px_rgba(239,68,68,0.2)]">
-              <div className="w-12 h-12 rounded-xl bg-red-500/10 border border-red-500/30 flex items-center justify-center text-red-400 mx-auto">
-                <FontAwesomeIcon icon={faCircleExclamation} className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-white">Reset Local Vault?</h3>
-                <p className="text-xs text-neutral-400 mt-1.5 leading-relaxed">
-                  This will securely shred your local encrypted vault on this device. Make sure you have exported a backup.
-                </p>
-              </div>
-              <div className="flex space-x-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowConfirmReset(false)}
-                  className="flex-1 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-semibold text-neutral-300 transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await onResetVault();
-                    setShowConfirmReset(false);
-                    setMode('local-setup');
-                  }}
-                  className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-xs font-bold text-white transition-colors shadow-[0_0_20px_rgba(239,68,68,0.4)]"
-                >
-                  Confirm Reset
-                </button>
-              </div>
-            </div>
+        <ConfirmModal
+          open={showConfirmReset}
+          tone="danger"
+          icon={faTrash}
+          title="Reset local vault?"
+          description="This securely shreds the encrypted vault stored on this device and signs out of sync. Export a backup first if you may need these accounts again."
+          confirmLabel="Reset Vault"
+          onCancel={() => setShowConfirmReset(false)}
+          onConfirm={async () => {
+            await onResetVault();
+            setShowConfirmReset(false);
+            setMode('local-setup');
+          }}
+        >
+          <div className="flex items-start gap-2.5 rounded-2xl border border-amber-500/20 bg-amber-500/[0.06] p-3">
+            <span className="mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.55)]" />
+            <p className="text-[11px] leading-relaxed text-amber-100/70">
+              Accounts in the local vault will be permanently removed from this device. Cloud sync data is not deleted by this action.
+            </p>
           </div>
-        )}
+        </ConfirmModal>
       </div>
     </div>
   );

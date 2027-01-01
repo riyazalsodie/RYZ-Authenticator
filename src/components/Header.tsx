@@ -1,5 +1,4 @@
 import React from 'react';
-import { invoke } from '@tauri-apps/api/core';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
   faMagnifyingGlass,
@@ -10,15 +9,19 @@ import {
 } from '@fortawesome/free-solid-svg-icons';
 import { UserProfile } from '../types';
 import { isMobile } from '../utils/platform';
+import { useI18n } from '../i18n';
+import { SelectBoxGlyph } from './SelectionGlyph';
+import { ActionButton } from './ActionButton';
 
 interface HeaderProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onOpenAddModal: () => void;
-  onSync?: () => void;
   onLock?: () => void;
-  isSyncing?: boolean;
   currentUser?: UserProfile | null;
+  selectionMode?: boolean;
+  selectedCount?: number;
+  onToggleSelectionMode?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -27,25 +30,15 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenAddModal,
   onLock,
   currentUser,
+  selectionMode = false,
+  selectedCount = 0,
+  onToggleSelectionMode,
 }) => {
-  const handleDrag = async (e: React.MouseEvent) => {
-    if (!isMobile() && e.buttons === 1) {
-      try {
-        await invoke('drag_window');
-      } catch (err) {
-        // Ignore
-      }
-    }
-  };
-
+  const { t } = useI18n();
   const mobileMode = isMobile();
 
   return (
-    <header
-      data-tauri-drag-region={!mobileMode ? true : undefined}
-      onMouseDown={handleDrag}
-      className="border-b border-white/5 bg-[#000000] select-none shrink-0"
-    >
+    <header className="border-b border-white/5 bg-[#000000] select-none shrink-0">
       {/* Mobile / Narrow Top Bar (shown on mobile or < md screens) */}
       <div
         className={`${
@@ -78,24 +71,46 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Mobile Quick Actions */}
           <div className="flex items-center space-x-2 shrink-0">
+            {onToggleSelectionMode && (
+              <button
+                type="button"
+                onClick={onToggleSelectionMode}
+                title={selectionMode ? t('Exit selection mode') : t('Select multiple accounts')}
+                aria-label={selectionMode ? t('Exit selection mode') : t('Select multiple accounts')}
+                aria-pressed={selectionMode}
+                className={`relative w-10 h-10 rounded-xl border flex items-center justify-center active:scale-95 transition-all cursor-pointer ${
+                  selectionMode
+                    ? 'bg-[#00FF88]/15 border-[#00FF88]/50 text-[#00FF88] shadow-[0_0_16px_rgba(0,255,136,0.2)]'
+                    : 'bg-white/5 hover:bg-white/10 border-white/10 text-neutral-300'
+                }`}
+              >
+                <SelectBoxGlyph active={selectionMode} className="h-6 w-6 rounded-lg" />
+                {selectedCount > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-[#00FF88] text-black text-[9px] font-bold flex items-center justify-center shadow-[0_0_8px_rgba(0,255,136,0.5)]">
+                    {selectedCount}
+                  </span>
+                )}
+              </button>
+            )}
             {onLock && (
               <button
                 type="button"
                 onClick={onLock}
-                title="Lock Vault"
-                className="w-9 h-9 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-300 flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+                title={t('Lock Vault')}
+                aria-label={t('Lock Vault')}
+                className="w-10 h-10 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-300 flex items-center justify-center active:scale-95 transition-all cursor-pointer"
               >
                 <FontAwesomeIcon icon={faLock} className="w-3.5 h-3.5" />
               </button>
             )}
-            <button
-              type="button"
+            <ActionButton
+              variant="primary"
+              icon={faPlus}
               onClick={onOpenAddModal}
-              className="flex items-center space-x-1.5 px-3.5 h-9 rounded-xl bg-[#00FF88] text-black font-bold text-xs hover:bg-[#00E676] active:scale-95 transition-all shadow-[0_0_20px_rgba(0,255,136,0.3)] cursor-pointer"
+              className="px-3"
             >
-              <FontAwesomeIcon icon={faPlus} className="w-3.5 h-3.5 text-black" />
-              <span>Add</span>
-            </button>
+              {t('Add')}
+            </ActionButton>
           </div>
         </div>
 
@@ -109,13 +124,14 @@ export const Header: React.FC<HeaderProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search accounts, tags, issuers..."
+            placeholder={t('Search accounts, tags, issuers...')}
             className="w-full pl-9 pr-8 py-2.5 bg-[#050806] border border-[#16261C] rounded-xl text-xs text-neutral-200 placeholder-neutral-500 outline-none focus:outline-none focus-visible:outline-none focus:border-[#00FF88] focus:ring-0 focus:bg-[#050806] active:bg-[#050806] caret-[#00FF88] select-text transition-colors duration-150 [-webkit-tap-highlight-color:transparent] selection:bg-[#00FF88]/30 selection:text-white"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => onSearchChange('')}
+              aria-label={t('Clear search')}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-white p-1"
             >
               <FontAwesomeIcon icon={faXmark} className="w-3.5 h-3.5" />
@@ -140,7 +156,7 @@ export const Header: React.FC<HeaderProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Search accounts, tags, issuers..."
+              placeholder={t('Search accounts, tags, issuers...')}
               className="w-full pl-9 pr-8 py-2 bg-[#050806] border border-[#16261C] rounded-xl text-xs text-neutral-200 placeholder-neutral-500 outline-none focus:outline-none focus-visible:outline-none focus:border-[#00FF88] focus:ring-0 focus:bg-[#050806] active:bg-[#050806] caret-[#00FF88] select-text transition-colors duration-150 [-webkit-tap-highlight-color:transparent] selection:bg-[#00FF88]/30 selection:text-white"
             />
             {searchQuery && (
@@ -159,13 +175,30 @@ export const Header: React.FC<HeaderProps> = ({
             className="flex items-center space-x-2.5 ml-4"
             onMouseDown={(e) => e.stopPropagation()}
           >
-            <button
-              onClick={onOpenAddModal}
-              className="flex items-center space-x-2 px-4 py-2 rounded-xl bg-[#00FF88] text-black font-semibold text-xs hover:bg-[#00E676] active:scale-95 transition-all shadow-[0_0_20px_rgba(0,255,136,0.25)] cursor-pointer"
-            >
-              <FontAwesomeIcon icon={faPlus} className="w-3.5 h-3.5 text-black" />
-              <span>Add Account</span>
-            </button>
+            {onToggleSelectionMode && (
+              <button
+                type="button"
+                onClick={onToggleSelectionMode}
+                aria-pressed={selectionMode}
+                className={`inline-flex h-10 shrink-0 items-center justify-center gap-2.5 rounded-xl border px-3.5 text-xs font-semibold transition-all active:scale-[0.98] cursor-pointer ${
+                  selectionMode
+                    ? 'border-[#00FF88]/45 bg-[#00FF88]/12 text-[#00FF88] shadow-[0_0_18px_rgba(0,255,136,0.15)]'
+                    : 'border-white/10 bg-[#050806] text-neutral-300 hover:border-[#00FF88]/35 hover:bg-[#070D09] hover:text-white'
+                }`}
+              >
+                <SelectBoxGlyph active={selectionMode} className="h-6 w-6 rounded-lg" />
+                <span className="whitespace-nowrap">
+                  {selectionMode
+                    ? selectedCount > 0
+                      ? `${t('Selecting')} (${selectedCount})`
+                      : t('Selecting')
+                    : t('Select')}
+                </span>
+              </button>
+            )}
+            <ActionButton variant="primary" icon={faPlus} onClick={onOpenAddModal}>
+              {t('Add Account')}
+            </ActionButton>
           </div>
         </div>
       )}

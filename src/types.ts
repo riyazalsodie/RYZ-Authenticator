@@ -16,7 +16,19 @@ export interface ActiveAccount {
   digits: number;
   algorithm: Algorithm;
   is_favorite: boolean;
+  is_hotp?: boolean;
+  is_steam?: boolean;
+  copy_locked?: boolean;
+  sort_order?: number | null;
   group_id?: string | null;
+}
+
+export interface AccountHistoryEntry {
+  id: string;
+  account_id: string;
+  action: string;
+  timestamp: number;
+  snapshot: ActiveAccount & { encrypted_secret?: number[] };
 }
 
 export interface VaultStatus {
@@ -41,6 +53,7 @@ export interface SyncStatus {
   user_id?: string | null;
   last_sync?: number | null;
   is_unlocked: boolean;
+  last_error?: string | null;
 }
 
 export type ViewMode = 'all' | 'favorites' | 'groups' | 'settings';

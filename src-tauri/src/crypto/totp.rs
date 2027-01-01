@@ -91,10 +91,34 @@ impl OtpEngine {
             | ((hash_bytes[offset + 2] as u32 & 0xff) << 8)
             | (hash_bytes[offset + 3] as u32 & 0xff);
 
+        if !(1..=9).contains(&config.digits) {
+            return Err(format!("Unsupported OTP digit count: {}", config.digits));
+        }
         let modulo = 10u32.pow(config.digits);
         let otp = binary_code % modulo;
 
         Ok(format!("{:0width$}", otp, width = config.digits as usize))
+    }
+
+    /// Computes a Steam Guard style 5-character alphanumeric code.
+    pub fn compute_steam(secret: &SecretBuffer, counter: u64) -> Result<String, String> {
+        const STEAM_ALPHABET: &[u8] = b"23456789BCDFGHJKMNPQRTVWXY";
+        let mut mac =
+            HmacSha1::new_from_slice(&secret.0).map_err(|e| format!("HMAC key failure: {}", e))?;
+        mac.update(&counter.to_be_bytes());
+        let hash_bytes = mac.finalize().into_bytes();
+        let offset = (hash_bytes[19] & 0x0f) as usize;
+        let mut value = ((hash_bytes[offset] as u32 & 0x7f) << 24)
+            | ((hash_bytes[offset + 1] as u32 & 0xff) << 16)
+            | ((hash_bytes[offset + 2] as u32 & 0xff) << 8)
+            | (hash_bytes[offset + 3] as u32 & 0xff);
+        let mut code = String::with_capacity(5);
+        for _ in 0..5 {
+            let idx = (value % 26) as usize;
+            code.push(STEAM_ALPHABET[idx] as char);
+            value /= 26;
+        }
+        Ok(code)
     }
 
     /// Computes RFC 6238 TOTP code for a given timestamp
@@ -103,8 +127,8 @@ impl OtpEngine {
         unix_time: u64,
         config: &TotpConfig,
     ) -> Result<(String, u64), String> {
-        if config.period == 0 {
-            return Err("Invalid period 0".to_string());
+        if config.period == 0 || config.period > 3600 {
+            return Err("Invalid OTP period".to_string());
         }
 
         let time_step = unix_time / config.period;

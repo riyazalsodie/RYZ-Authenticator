@@ -1,4 +1,11 @@
 import React from 'react';
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
+import {
+  faAmazon,
+  faAws,
+  faOpenai,
+  faSteam,
+} from '@fortawesome/free-brands-svg-icons';
 
 interface BrandIconProps {
   name: string;
@@ -12,8 +19,8 @@ export const BrandIcon: React.FC<BrandIconProps> = ({ name, className = 'w-5 h-5
   // Rockstar Games / GTA V / Social Club (Iconic Golden R* Badge)
   if (
     norm.includes('rockstar') ||
-    norm.includes('rock') ||
-    norm.includes('gta') ||
+    /\brock\b/.test(norm) ||
+    /\bgta\b/.test(norm) ||
     norm.includes('socialclub') ||
     norm.includes('social club') ||
     norm === 'r*'
@@ -35,6 +42,137 @@ export const BrandIcon: React.FC<BrandIconProps> = ({ name, className = 'w-5 h-5
           strokeWidth="1.1"
           strokeLinejoin="round"
         />
+      </svg>
+    );
+  }
+
+  // Slack
+  if (norm.includes('slack')) {
+    return (
+      <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none">
+        <path fill="#E01E5A" d="M5.04 15.17a2.53 2.53 0 1 1-2.52-2.53h2.52v2.53zM6.31 15.17a2.53 2.53 0 0 1 5.04 0v6.31A2.53 2.53 0 0 1 6.31 21.48v-6.31z" />
+        <path fill="#36C5F0" d="M8.83 5.04a2.53 2.53 0 1 1 2.53-2.52v2.52H8.83zM8.83 6.31a2.53 2.53 0 0 1 0 5.04H2.52A2.53 2.53 0 0 1 2.52 6.31h6.31z" />
+        <path fill="#2EB67D" d="M18.96 8.83a2.53 2.53 0 1 1 2.52 2.53h-2.52V8.83zM17.69 8.83a2.53 2.53 0 0 1-5.04 0V2.52a2.53 2.53 0 0 1 5.04 0v6.31z" />
+        <path fill="#ECB22E" d="M15.17 18.96a2.53 2.53 0 1 1-2.53 2.52v-2.52h2.53zM15.17 17.69a2.53 2.53 0 0 1 0-5.04h6.31a2.53 2.53 0 0 1 0 5.04h-6.31z" />
+      </svg>
+    );
+  }
+
+  // GitLab
+  if (norm.includes('gitlab')) {
+    return (
+      <svg className={className} width={size} height={size} viewBox="0 0 24 24">
+        <path fill="#FC6D26" d="M23.955 13.587l-1.342-4.135-2.664-8.189a.455.455 0 0 0-.867 0L16.418 9.45H7.582L4.918 1.263a.455.455 0 0 0-.867 0L1.386 9.452.044 13.587a.924.924 0 0 0 .331 1.023L12 23.054l11.625-8.444a.92.92 0 0 0 .33-1.023z" />
+      </svg>
+    );
+  }
+
+  // LinkedIn
+  if (norm.includes('linkedin')) {
+    return (
+      <svg className={className} width={size} height={size} viewBox="0 0 24 24">
+        <rect width="24" height="24" rx="4" fill="#0A66C2" />
+        <circle cx="6.8" cy="7" r="2" fill="#FFFFFF" />
+        <rect x="5" y="10" width="3.4" height="9" rx="0.6" fill="#FFFFFF" />
+        <path fill="#FFFFFF" d="M10.6 10h3.2v1.3c.6-.9 1.7-1.6 3.3-1.6 2.7 0 4.4 1.8 4.4 5V19h-3.4v-4.1c0-1.5-.6-2.4-1.9-2.4-1.3 0-2.2.9-2.2 2.5V19h-3.4v-9z" />
+      </svg>
+    );
+  }
+
+  // TikTok
+  if (norm.includes('tiktok')) {
+    return (
+      <svg className={className} width={size} height={size} viewBox="0 0 24 24">
+        <rect width="24" height="24" rx="4.5" fill="#050505" />
+        <path fill="#25F4EE" transform="translate(-0.7 -0.4)" d="M12.6 4.2c.5 1.8 1.7 3.1 3.6 3.4v2.6c-1.3 0-2.5-.4-3.6-1.1v4.7c0 3-2.2 5.1-5 5.1-2.7 0-4.8-2-4.8-4.6 0-2.4 1.9-4.3 4.4-4.3.4 0 .8 0 1.2.1v2.7c-.4-.1-.8-.2-1.2-.2-1.2 0-2.1.8-2.1 1.9 0 1.1.9 1.9 2.1 1.9 1.4 0 2.3-.9 2.3-2.5V4.2h3.1z" />
+        <path fill="#FE2C55" transform="translate(0.7 0.4)" d="M12.6 4.2c.5 1.8 1.7 3.1 3.6 3.4v2.6c-1.3 0-2.5-.4-3.6-1.1v4.7c0 3-2.2 5.1-5 5.1-2.7 0-4.8-2-4.8-4.6 0-2.4 1.9-4.3 4.4-4.3.4 0 .8 0 1.2.1v2.7c-.4-.1-.8-.2-1.2-.2-1.2 0-2.1.8-2.1 1.9 0 1.1.9 1.9 2.1 1.9 1.4 0 2.3-.9 2.3-2.5V4.2h3.1z" />
+        <path fill="#FFFFFF" d="M12.6 4.2c.5 1.8 1.7 3.1 3.6 3.4v2.6c-1.3 0-2.5-.4-3.6-1.1v4.7c0 3-2.2 5.1-5 5.1-2.7 0-4.8-2-4.8-4.6 0-2.4 1.9-4.3 4.4-4.3.4 0 .8 0 1.2.1v2.7c-.4-.1-.8-.2-1.2-.2-1.2 0-2.1.8-2.1 1.9 0 1.1.9 1.9 2.1 1.9 1.4 0 2.3-.9 2.3-2.5V4.2h3.1z" />
+      </svg>
+    );
+  }
+
+  // Snapchat
+  if (norm.includes('snapchat') || norm.includes('snap')) {
+    return (
+      <svg className={className} width={size} height={size} viewBox="0 0 24 24">
+        <rect width="24" height="24" rx="5" fill="#FFFC00" />
+        <path fill="#FFFFFF" stroke="#111111" strokeWidth="0.7" d="M12 3.4c2.6 0 4.6 2 4.6 4.6v2.8c.5.2 1.3.4 1.9.5.4.1.5.5.2.8-.4.4-1.2.7-1.8.8.2 1.1.8 1.9 2 2.5.3.2.3.5-.1.7-.6.4-1.4.6-2.2.7-.2.5-.4 1-.7 1.3-.4.3-1.1 0-1.8 0-.8 0-1.5.8-2.1.8s-1.3-.8-2.1-.8c-.7 0-1.4.3-1.8 0-.3-.3-.5-.8-.7-1.3-.8-.1-1.6-.3-2.2-.7-.4-.2-.4-.5-.1-.7 1.2-.6 1.8-1.4 2-2.5-.6-.1-1.4-.4-1.8-.8-.3-.3-.2-.7.2-.8.6-.1 1.4-.3 1.9-.5V8c0-2.6 2-4.6 4.6-4.6z" />
+      </svg>
+    );
+  }
+
+  // Notion
+  if (norm.includes('notion')) {
+    return (
+      <svg className={className} width={size} height={size} viewBox="0 0 24 24">
+        <rect x="2" y="2" width="20" height="20" rx="3.5" fill="#FFFFFF" stroke="#111111" strokeWidth="1.4" />
+        <path fill="#111111" d="M7.2 17.2V7l1.9-1h1.4l5.1 7.9V6.2h1.9v10.9l-1.9 1h-1.4l-5.1-7.9v7H7.2z" />
+      </svg>
+    );
+  }
+
+  // DigitalOcean
+  if (norm.includes('digitalocean') || norm.includes('digital ocean')) {
+    return (
+      <svg className={className} width={size} height={size} viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="10.5" fill="#0080FF" />
+        <path fill="#FFFFFF" d="M12 6.2a5.8 5.8 0 0 1 5.8 5.8h-2.8A3 3 0 0 0 12 9V6.2zm0 5.8v2.9H9.1A3 3 0 0 1 12 12zm0 2.9v2.9H9.1v-2.9H12zm-2.9 2.9H6.2v-2.9h2.9v2.9z" />
+      </svg>
+    );
+  }
+
+  // 1Password / Bitwarden / Proton / Okta / Auth0
+  if (norm.includes('1password') || norm === '1password') {
+    return (
+      <svg className={className} width={size} height={size} viewBox="0 0 24 24">
+        <rect width="24" height="24" rx="5" fill="#0572EC" />
+        <text x="12" y="16.2" textAnchor="middle" fontSize="10.5" fontWeight="800" fontFamily="Arial, Helvetica, sans-serif" fill="#FFFFFF">1P</text>
+      </svg>
+    );
+  }
+
+  if (norm.includes('bitwarden')) {
+    return (
+      <svg className={className} width={size} height={size} viewBox="0 0 24 24">
+        <path fill="#175DDC" d="M12 2l8 3v7c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10V5l8-3z" />
+        <rect x="9" y="11" width="6" height="5" rx="1" fill="#FFFFFF" />
+        <path d="M10 11V9.2a2 2 0 0 1 4 0V11" fill="none" stroke="#FFFFFF" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (norm.includes('proton')) {
+    return (
+      <svg className={className} width={size} height={size} viewBox="0 0 24 24">
+        <rect x="2" y="2" width="20" height="20" rx="5.5" fill="#6D4AFF" />
+        <path fill="#FFFFFF" d="M8 6.8h5a3.8 3.8 0 0 1 0 7.6h-2.6v2.8H8V6.8zm2.4 2.2v3h2.3a1.5 1.5 0 0 0 0-3h-2.3z" />
+      </svg>
+    );
+  }
+
+  if (norm.includes('okta')) {
+    return (
+      <svg className={className} width={size} height={size} viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="10.5" fill="#007DC1" />
+        <circle cx="12" cy="12" r="4.4" fill="none" stroke="#FFFFFF" strokeWidth="3" />
+      </svg>
+    );
+  }
+
+  if (norm.includes('auth0')) {
+    return (
+      <svg className={className} width={size} height={size} viewBox="0 0 24 24">
+        <rect width="24" height="24" rx="5" fill="#EB5424" />
+        <path fill="#FFFFFF" d="M12 4.6l5.8 3.3v5.5c0 2.7-2.3 5-5.8 6.2-3.5-1.2-5.8-3.5-5.8-6.2V7.9L12 4.6zm0 2.7L8.4 9.4v3.8c0 1.7 1.4 3.2 3.6 4.1 2.2-.9 3.6-2.4 3.6-4.1V9.4L12 7.3zm0 2.1l2.3 1.2v2.2c0 .9-.8 1.8-2.3 2.4-1.5-.6-2.3-1.5-2.3-2.4V10.6L12 9.4z" />
+      </svg>
+    );
+  }
+
+  if (norm.includes('namecheap')) {
+    return (
+      <svg className={className} width={size} height={size} viewBox="0 0 24 24">
+        <rect width="24" height="24" rx="5" fill="#DE3723" />
+        <text x="12" y="15.5" textAnchor="middle" fontSize="8.4" fontWeight="800" fontFamily="Arial, Helvetica, sans-serif" fill="#FFFFFF">nc</text>
       </svg>
     );
   }
@@ -86,7 +224,7 @@ export const BrandIcon: React.FC<BrandIconProps> = ({ name, className = 'w-5 h-5
   }
 
   // Facebook / Meta
-  if (norm.includes('facebook') || norm.includes('meta') || norm.includes('fb')) {
+  if (norm.includes('facebook') || /\bmeta\b/.test(norm) || /\bfb\b/.test(norm)) {
     return (
       <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="#1877F2">
         <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
@@ -136,9 +274,11 @@ export const BrandIcon: React.FC<BrandIconProps> = ({ name, className = 'w-5 h-5
   // Amazon / AWS
   if (norm.includes('amazon') || norm.includes('aws')) {
     return (
-      <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="#FF9900">
-        <path d="M13.882 17.514c-4.471 3.297-10.963 1.761-13.882 0-.256-.164-.047-.534.254-.367 2.923 1.583 8.877 2.483 12.753-.559.421-.334.908.435.875.926zm1.261-2.404c-.389-.5-2.583-.243-3.574-.131-.3-.028-.347-.282-.078-.484 1.745-1.309 4.606-.931 4.938-.515.332.416-.089 3.298-1.74 4.708-.255.217-.5.101-.387-.184.372-.942 1.23-2.894.841-3.394zM16.96 4.755c-1.942-1.36-4.577-1.638-6.938-1.282-2.361.356-4.53 1.579-5.992 3.407-.225.281.045.568.324.385 1.599-1.046 3.473-1.674 5.419-1.815 1.946-.141 3.91.22 5.641 1.037.288.136.634-.144.472-.416-.252-.423-.578-.888-.926-1.316z" />
-      </svg>
+      <FontAwesomeIcon
+        icon={norm.includes('aws') ? faAws : faAmazon}
+        className={className}
+        style={{ width: size, height: size }}
+      />
     );
   }
 
@@ -154,13 +294,11 @@ export const BrandIcon: React.FC<BrandIconProps> = ({ name, className = 'w-5 h-5
   // Steam
   if (norm.includes('steam')) {
     return (
-      <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="#171A21">
-        <path
-          fill="#1A9FFF"
-          d="M12 2C6.477 2 2 6.477 2 12c0 4.237 2.636 7.855 6.356 9.312l2.673-3.878A4.975 4.975 0 0 1 11 16c0-2.757 2.243-5 5-5 .421 0 .827.054 1.215.155l3.477-5.045C18.665 3.705 15.539 2 12 2z"
-        />
-        <circle cx="16" cy="16" r="3" fill="#FFFFFF" />
-      </svg>
+      <FontAwesomeIcon
+        icon={faSteam}
+        className={className}
+        style={{ width: size, height: size }}
+      />
     );
   }
 
@@ -234,9 +372,11 @@ export const BrandIcon: React.FC<BrandIconProps> = ({ name, className = 'w-5 h-5
   // OpenAI / ChatGPT
   if (norm.includes('openai') || norm.includes('chatgpt')) {
     return (
-      <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="#10A37F">
-        <path d="M22.28 9.68a5.55 5.55 0 0 0-.48-4.62 5.67 5.67 0 0 0-4.04-2.83 5.68 5.68 0 0 0-5.74 1.78A5.63 5.63 0 0 0 7.4 2.8a5.67 5.67 0 0 0-4.04 2.83 5.66 5.66 0 0 0 .52 6.07 5.63 5.63 0 0 0-.48 4.62 5.67 5.67 0 0 0 4.04 2.83 5.69 5.69 0 0 0 5.74-1.78 5.64 5.64 0 0 0 4.62 1.21 5.67 5.67 0 0 0 4.04-2.83 5.66 5.66 0 0 0-.56-6.07zM12 15a3 3 0 1 1 3-3 3 3 0 0 1-3 3z" />
-      </svg>
+      <FontAwesomeIcon
+        icon={faOpenai}
+        className={className}
+        style={{ width: size, height: size }}
+      />
     );
   }
 
@@ -289,8 +429,44 @@ export const BrandIcon: React.FC<BrandIconProps> = ({ name, className = 'w-5 h-5
     );
   }
 
-  // Epic Games / Gaming / Gamepad
-  if (norm.includes('epic') || norm.includes('gaming') || norm.includes('game') || norm.includes('playstation') || norm.includes('xbox') || norm.includes('riot')) {
+  // Epic Games — black shield badge with the white EPIC GAMES wordmark
+  if (norm.includes('epic')) {
+    return (
+      <svg className={className} width={size} height={size} viewBox="0 0 24 24">
+        <path
+          d="M4.2 2.2h15.6v14.9L12 22 4.2 17.1V2.2z"
+          fill="#0A0A0A"
+          stroke="#3A3A3A"
+          strokeWidth="1.1"
+        />
+        <text
+          x="12"
+          y="11.2"
+          textAnchor="middle"
+          fontSize="4.6"
+          fontWeight="900"
+          fontFamily="Arial Black, Arial, sans-serif"
+          fill="#FFFFFF"
+        >
+          EPIC
+        </text>
+        <text
+          x="12"
+          y="15.1"
+          textAnchor="middle"
+          fontSize="2.6"
+          fontWeight="700"
+          fontFamily="Arial, sans-serif"
+          fill="#C7C7C7"
+        >
+          GAMES
+        </text>
+      </svg>
+    );
+  }
+
+  // Gaming / Gamepad (generic fallback)
+  if (norm.includes('gaming') || norm.includes('game') || norm.includes('playstation') || norm.includes('xbox') || norm.includes('riot')) {
     return (
       <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none">
         <rect x="2" y="6" width="20" height="12" rx="6" fill="#00FF88" fillOpacity="0.15" stroke="#00FF88" strokeWidth="1.8" />
@@ -349,7 +525,7 @@ export const BrandIcon: React.FC<BrandIconProps> = ({ name, className = 'w-5 h-5
   }
 
   // Fire / Flame / Hot
-  if (norm.includes('fire') || norm.includes('flame') || norm.includes('hot')) {
+  if (norm.includes('fire') || norm.includes('flame') || /\bhot\b/.test(norm)) {
     return (
       <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="#FF5722">
         <path d="M13.5.67s.74 2.65.74 4.8c0 2.06-1.35 3.73-3.41 3.73-2.07 0-3.63-1.67-3.63-3.73l.03-.36C5.21 7.51 4 10.62 4 14c0 4.42 3.58 8 8 8s8-3.58 8-8C20 8.61 17.41 3.8 13.5.67zM11.71 19c-1.78 0-3.22-1.4-3.22-3.14 0-1.62 1.05-2.76 2.81-3.12 1.77-.36 3.6-1.21 4.62-2.58.39 1.29.59 2.65.59 4.04 0 2.65-2.15 4.8-4.8 4.8z" />
@@ -367,7 +543,7 @@ export const BrandIcon: React.FC<BrandIconProps> = ({ name, className = 'w-5 h-5
   }
 
   // Terminal / Code / Developer / GitLab
-  if (norm.includes('terminal') || norm.includes('code') || norm.includes('dev') || norm.includes('gitlab') || norm.includes('ssh')) {
+  if (norm.includes('terminal') || norm.includes('gitlab') || /\bcode\b/.test(norm) || /\bdev\b/.test(norm) || /\bssh\b/.test(norm)) {
     return (
       <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none">
         <rect x="2" y="3" width="20" height="18" rx="3" stroke="#00FF88" strokeWidth="1.8" fill="#00FF88" fillOpacity="0.1" />
@@ -379,7 +555,10 @@ export const BrandIcon: React.FC<BrandIconProps> = ({ name, className = 'w-5 h-5
   // Default Fallback: First letter badge with cyber green styling
   const initial = name ? name.trim().charAt(0).toUpperCase() : '?';
   return (
-    <span className="font-bold text-sm tracking-wider text-[#00FF88]">
+    <span
+      className={`${className} inline-flex items-center justify-center font-bold tracking-wider text-[#00FF88]`}
+      style={{ fontSize: Math.max(10, Math.round(size * 0.72)), lineHeight: 1 }}
+    >
       {initial}
     </span>
   );
@@ -393,40 +572,45 @@ export interface ServicePreset {
   algorithm: 'SHA1' | 'SHA256' | 'SHA512';
   digits: number;
   period: number;
-  color: string;
+  isSteam?: boolean;
 }
 
 export const POPULAR_PRESETS: ServicePreset[] = [
-  { id: 'rockstar', name: 'Rockstar Games', defaultLabel: 'socialclub@rockstargames.com', algorithm: 'SHA1', digits: 6, period: 30, color: '#F5A623' },
-  { id: 'google', name: 'Google', defaultLabel: 'user@gmail.com', algorithm: 'SHA1', digits: 6, period: 30, color: '#4285F4' },
-  { id: 'github', name: 'GitHub', defaultLabel: 'username', algorithm: 'SHA1', digits: 6, period: 30, color: '#FFFFFF' },
-  { id: 'discord', name: 'Discord', defaultLabel: 'username', algorithm: 'SHA1', digits: 6, period: 30, color: '#5865F2' },
-  { id: 'telegram', name: 'Telegram', defaultLabel: '@username', algorithm: 'SHA1', digits: 6, period: 30, color: '#26A5E4' },
-  { id: 'microsoft', name: 'Microsoft', defaultLabel: 'user@outlook.com', algorithm: 'SHA1', digits: 6, period: 30, color: '#00A4EF' },
-  { id: 'facebook', name: 'Facebook', defaultLabel: 'user@facebook.com', algorithm: 'SHA1', digits: 6, period: 30, color: '#1877F2' },
-  { id: 'instagram', name: 'Instagram', defaultLabel: '@handle', algorithm: 'SHA1', digits: 6, period: 30, color: '#E4405F' },
-  { id: 'whatsapp', name: 'WhatsApp', defaultLabel: '+1234567890', algorithm: 'SHA1', digits: 6, period: 30, color: '#25D366' },
-  { id: 'x', name: 'Twitter / X', defaultLabel: '@handle', algorithm: 'SHA1', digits: 6, period: 30, color: '#FFFFFF' },
-  { id: 'binance', name: 'Binance', defaultLabel: 'crypto_account', algorithm: 'SHA1', digits: 6, period: 30, color: '#F3BA2F' },
-  { id: 'coinbase', name: 'Coinbase', defaultLabel: 'wallet@domain.com', algorithm: 'SHA1', digits: 6, period: 30, color: '#0052FF' },
-  { id: 'paypal', name: 'PayPal', defaultLabel: 'user@paypal.com', algorithm: 'SHA1', digits: 6, period: 30, color: '#0079C1' },
-  { id: 'ryzpay', name: 'RYZ PAY', defaultLabel: 'operator@ryz.io', algorithm: 'SHA1', digits: 6, period: 30, color: '#00FF88' },
-  { id: 'steam', name: 'Steam', defaultLabel: 'steam_login', algorithm: 'SHA1', digits: 5, period: 30, color: '#1A9FFF' },
-  { id: 'epic', name: 'Epic Games', defaultLabel: 'gamer@epic.com', algorithm: 'SHA1', digits: 6, period: 30, color: '#00FF88' },
-  { id: 'amazon', name: 'Amazon / AWS', defaultLabel: 'user@amazon.com', algorithm: 'SHA1', digits: 6, period: 30, color: '#FF9900' },
-  { id: 'openai', name: 'OpenAI', defaultLabel: 'user@openai.com', algorithm: 'SHA1', digits: 6, period: 30, color: '#10A37F' },
-  { id: 'cloudflare', name: 'Cloudflare', defaultLabel: 'admin@domain.com', algorithm: 'SHA1', digits: 6, period: 30, color: '#F38020' },
-  { id: 'apple', name: 'Apple', defaultLabel: 'apple_id@icloud.com', algorithm: 'SHA1', digits: 6, period: 30, color: '#A2AAAD' },
-  { id: 'spotify', name: 'Spotify', defaultLabel: 'user@spotify.com', algorithm: 'SHA1', digits: 6, period: 30, color: '#1DB954' },
-  { id: 'netflix', name: 'Netflix', defaultLabel: 'user@netflix.com', algorithm: 'SHA1', digits: 6, period: 30, color: '#E50914' },
-  { id: 'twitch', name: 'Twitch', defaultLabel: 'streamer', algorithm: 'SHA1', digits: 6, period: 30, color: '#9146FF' },
-  { id: 'reddit', name: 'Reddit', defaultLabel: 'u/username', algorithm: 'SHA1', digits: 6, period: 30, color: '#FF4500' },
-  { id: 'dropbox', name: 'Dropbox', defaultLabel: 'user@dropbox.com', algorithm: 'SHA1', digits: 6, period: 30, color: '#0061FF' },
-  { id: 'server', name: 'Server / VPS', defaultLabel: 'root@server', algorithm: 'SHA1', digits: 6, period: 30, color: '#00E5FF' },
-  { id: 'shield', name: 'Shield Vault', defaultLabel: 'secure_vault', algorithm: 'SHA1', digits: 6, period: 30, color: '#00FF88' },
-  { id: 'crown', name: 'VIP Crown', defaultLabel: 'vip_account', algorithm: 'SHA1', digits: 6, period: 30, color: '#FFB800' },
-  { id: 'bolt', name: 'Lightning', defaultLabel: 'fast_auth', algorithm: 'SHA1', digits: 6, period: 30, color: '#FACC15' },
-  { id: 'fire', name: 'Flame', defaultLabel: 'hot_wallet', algorithm: 'SHA1', digits: 6, period: 30, color: '#FF5722' },
-  { id: 'diamond', name: 'Diamond', defaultLabel: 'prime_account', algorithm: 'SHA1', digits: 6, period: 30, color: '#38BDF8' },
-  { id: 'terminal', name: 'Developer', defaultLabel: 'ssh_deploy', algorithm: 'SHA1', digits: 6, period: 30, color: '#00FF88' },
+  { id: 'rockstar', name: 'Rockstar Games', defaultLabel: 'socialclub@rockstargames.com', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'google', name: 'Google', defaultLabel: 'user@gmail.com', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'github', name: 'GitHub', defaultLabel: 'username', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'discord', name: 'Discord', defaultLabel: 'username', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'telegram', name: 'Telegram', defaultLabel: '@username', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'microsoft', name: 'Microsoft', defaultLabel: 'user@outlook.com', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'facebook', name: 'Facebook', defaultLabel: 'user@facebook.com', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'instagram', name: 'Instagram', defaultLabel: '@handle', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'whatsapp', name: 'WhatsApp', defaultLabel: '+1234567890', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'slack', name: 'Slack', defaultLabel: 'workspace@example.com', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'gitlab', name: 'GitLab', defaultLabel: 'username', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'linkedin', name: 'LinkedIn', defaultLabel: 'user@linkedin.com', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'tiktok', name: 'TikTok', defaultLabel: '@handle', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'snapchat', name: 'Snapchat', defaultLabel: 'username', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'notion', name: 'Notion', defaultLabel: 'user@example.com', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'digitalocean', name: 'DigitalOcean', defaultLabel: 'user@example.com', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: '1password', name: '1Password', defaultLabel: 'user@example.com', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'bitwarden', name: 'Bitwarden', defaultLabel: 'user@example.com', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'okta', name: 'Okta', defaultLabel: 'user@example.com', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'auth0', name: 'Auth0', defaultLabel: 'user@example.com', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'proton', name: 'Proton', defaultLabel: 'user@proton.me', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'namecheap', name: 'Namecheap', defaultLabel: 'user@example.com', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'x', name: 'Twitter / X', defaultLabel: '@handle', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'binance', name: 'Binance', defaultLabel: 'crypto_account', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'coinbase', name: 'Coinbase', defaultLabel: 'wallet@domain.com', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'paypal', name: 'PayPal', defaultLabel: 'user@paypal.com', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'steam', name: 'Steam', defaultLabel: 'steam_login', algorithm: 'SHA1', digits: 5, period: 30, isSteam: true },
+  { id: 'epic', name: 'Epic Games', defaultLabel: 'gamer@epic.com', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'amazon', name: 'Amazon / AWS', defaultLabel: 'user@amazon.com', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'openai', name: 'OpenAI', defaultLabel: 'user@openai.com', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'cloudflare', name: 'Cloudflare', defaultLabel: 'admin@domain.com', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'apple', name: 'Apple', defaultLabel: 'apple_id@icloud.com', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'spotify', name: 'Spotify', defaultLabel: 'user@spotify.com', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'netflix', name: 'Netflix', defaultLabel: 'user@netflix.com', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'twitch', name: 'Twitch', defaultLabel: 'streamer', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'reddit', name: 'Reddit', defaultLabel: 'u/username', algorithm: 'SHA1', digits: 6, period: 30 },
+  { id: 'dropbox', name: 'Dropbox', defaultLabel: 'user@dropbox.com', algorithm: 'SHA1', digits: 6, period: 30 },
 ];

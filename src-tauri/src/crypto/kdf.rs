@@ -1,7 +1,6 @@
 use argon2::{Algorithm, Argon2, Params, Version};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct DerivedKey(pub [u8; 32]);
 
