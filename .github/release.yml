@@ -1,0 +1,33 @@
+changelog:
+  exclude:
+    authors:
+      - dependabot
+  categories:
+    - title: Security & Cryptography
+      labels:
+        - security
+    - title: New Features
+      labels:
+        - enhancement
+        - feature
+    - title: Bug Fixes
+      labels:
+        - bug
+        - fix
+    - title: Localization
+      labels:
+        - i18n
+        - localization
+    - title: Documentation
+      labels:
+        - documentation
+        - docs
+    - title: Packaging, CI & Maintenance
+      labels:
+        - ci
+        - packaging
+        - dependencies
+        - chore
+    - title: Other Changes
+      labels:
+        - "*"

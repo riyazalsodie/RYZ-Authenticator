@@ -168,6 +168,8 @@ Grab the latest pre-built installer for your platform from [**GitHub Releases**]
 | **macOS** | `Apple Silicon` & `Intel` (`Universal`) | `.dmg` & `.app` |
 | **Linux** | `x86_64` | `.deb` & `.AppImage` |
 
+On Windows, you can also install via WinGet: `winget install RYZ.Authenticator`
+
 ---
 
 ## 🔧 Building from Source
@@ -234,6 +236,12 @@ Current test suite: **23 Rust tests** and **9 Vitest tests** (security utilities
 
 - [`PRIVACY.md`](PRIVACY.md) — data handling, OS keystore usage, retention and deletion.
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — module layout, data flow and platform security matrix.
+- [`CHANGELOG.md`](CHANGELOG.md) — release history and upgrade notes.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — development setup, localization guide and PR checklist.
+- [`SECURITY.md`](SECURITY.md) — supported versions, vulnerability reporting and signing notes.
+- [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) — community participation guidelines.
+- [`SUPPORT.md`](SUPPORT.md) — FAQ, troubleshooting and where to get help.
+- [`CITATION.cff`](CITATION.cff) — citation metadata for papers, docs and security research.
 - [`docs/SYNC_SETUP.md`](docs/SYNC_SETUP.md) — local, Docker/Caddy and hosted Supabase sync setup.
 - [`docs/supabase_schema.sql`](docs/supabase_schema.sql) — reference schema for a hosted Supabase backend.
 - [`deploy/.env.example`](deploy/.env.example) — self-host environment template.

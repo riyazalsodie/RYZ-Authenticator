@@ -1,0 +1,35 @@
+cff-version: 1.2.0
+message: "If you use or reference RYZ Authenticator in your work, documentation, or security research, please cite it as below."
+type: software
+title: "RYZ Authenticator: Zero-Knowledge Cross-Platform 2FA & TOTP Authenticator"
+version: "1.3.0"
+date-released: "2027-01-01"
+license: MIT
+authors:
+  - name: "R ! Y 4 Z"
+    alias: "riyazalsodie"
+    website: "https://riyazz.dev"
+repository-code: "https://github.com/riyazalsodie/RYZ-Authenticator"
+url: "https://auth.riyazz.dev"
+abstract: >-
+  RYZ Authenticator is a lightweight, open-source, zero-knowledge 2FA, TOTP,
+  HOTP, and Steam Guard authenticator for Windows, macOS, Linux, Android, and
+  iOS built with Rust, Tauri v2, and React. It encrypts secrets locally using
+  XChaCha20-Poly1305 and Argon2id, supports hardware-bound quick unlock across
+  desktop and mobile keystores, offers optional end-to-end encrypted sync, and
+  includes 106-language localization with RTL support.
+keywords:
+  - 2fa
+  - totp
+  - hotp
+  - authenticator
+  - steam-guard
+  - rust
+  - tauri
+  - zero-knowledge
+  - xchacha20-poly1305
+  - argon2id
+  - cryptography
+  - security
+  - cross-platform
+  - open-source

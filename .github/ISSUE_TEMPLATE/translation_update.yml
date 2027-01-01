@@ -1,0 +1,32 @@
+name: Translation / Localization Update
+description: Report missing translations, phrasing fixes, RTL issues, or request a new language.
+title: "[i18n]: "
+labels: ["i18n"]
+body:
+  - type: input
+    id: language
+    attributes:
+      label: Language (Name & ISO Code)
+      placeholder: "e.g., Bengali (bn), Arabic (ar), Japanese (ja)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: issue_type
+    attributes:
+      label: Type of Update
+      options:
+        - Missing translation
+        - Incorrect / unnatural phrasing
+        - RTL layout issue
+        - New language request
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Translation Details
+      description: Provide the screen/location, current text, and your suggested translation (preserve placeholders like `{count}` or `{name}`).
+    validations:
+      required: true

@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability
+    url: https://github.com/riyazalsodie/RYZ-Authenticator/security/advisories/new
+    about: Privately report security vulnerabilities via GitHub Security Advisories.
+  - name: Support & Troubleshooting
+    url: https://github.com/riyazalsodie/RYZ-Authenticator/blob/master/SUPPORT.md
+    about: Read the FAQ, SmartScreen verification notes, and self-hosting docs.
+  - name: Documentation & Website
+    url: https://auth.riyazz.dev
+    about: Official RYZ Authenticator website and guides.
