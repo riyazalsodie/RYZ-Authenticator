@@ -45,7 +45,7 @@ Since **Twilio discontinued the Authy Desktop app**, millions of users and devel
 
 ---
 
-## 🆕 What's New in 1.2.0
+## 🆕 What's New in 1.3.0
 
 - **Security hardening:** Change Master Password (local + sync-linked vaults, updates sync password and re-encrypts), Android native Keystore/BiometricPrompt/`FLAG_SECURE` plugin, backup verification, vault integrity check, persistent unlock lockout, bounded migration protobuf parser.
 - **Sync upgrades:** Hardened local sync server (loopback/origin checks, API key auth, async scrypt, rate limiting, session expiry, server-owned vault versions, account deletion & password change endpoints), hybrid logical clock conflict ordering, serialized rotating refresh tokens, in-app Delete Sync Account, Docker + Caddy HTTPS self-host preset.

@@ -1095,7 +1095,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
       <UpdateModal
         open={!!updateModal}
-        currentVersion="1.2.0"
+        currentVersion="1.3.0"
         newVersion={updateModal?.version ?? ''}
         onClose={() => setUpdateModal(null)}
         onInstall={handleInstallUpdate}
