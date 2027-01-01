@@ -68,7 +68,7 @@ jobs:
           packages: 'platform-tools'
       - name: Install Android SDK packages
         run: |
-          sdkmanager --install "ndk;30.0.16248370" "platforms;android-37" "build-tools;37.0.0"
+          sdkmanager --install "ndk;30.0.16248370" "platforms;android-37.0" "build-tools;37.0.0"
           echo "NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> $GITHUB_ENV
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> $GITHUB_ENV
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -87,3 +87,4 @@ jobs:
       - uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          working-directory: src-tauri
